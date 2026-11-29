@@ -154,20 +154,27 @@ The API tests create uniquely named records and clean up only those test records
 
 ## 7. Testing evidence (README)
 
-The transcripts below were captured with `curl.exe --include --silent --show-error` from the running API on 2026-11-29. The database initially contained the eight seed books; the POST example created a temporary ninth book, which was subsequently deleted. ObjectIds and timestamps are the actual values from this capture; reseeding generates different IDs. To keep the transcripts readable, each block shows the response status, API-relevant headers, and exact JSON body; standard transport headers are omitted.
+The following are complete stdout captures from 16 real curl.exe --include requests against the running API on 2026-11-29. Status lines, all response headers, and bodies are verbatim. The only deleted record was the temporary book created by this script; original author and book counts were verified unchanged.
 
-### 1. Filtered list: query parameters and total header
+### 1. Filtered list: combined query parameters and total header
 
 ```sh
-curl.exe --include "http://localhost:3000/api/books?genre=fiction&read=true&author=6b0c50d7f5f9cdfc52bcc299&tag=classic&q=Gatsby&sort=title&order=asc&limit=1&page=1"
+curl.exe --include --silent --show-error 'http://localhost:3000/api/books?genre=fiction&read=true&author=6b0c50d7f5f9cdfc52bcc299&tag=classic&q=Gatsby&sort=title&order=asc&limit=1&page=1'
 ```
 
 ```http
 HTTP/1.1 200 OK
+X-Powered-By: Express
 Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
 Access-Control-Expose-Headers: X-Total-Count
 X-Total-Count: 1
 Content-Type: application/json; charset=utf-8
+Content-Length: 307
+ETag: W/"133-xlEKGbSuQpG8QSd0sF8eBQ67aDo"
+Date: Sun, 29 Nov 2026 20:44:29 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
 [{"title":"The Great Gatsby","author":{"name":"F. Scott Fitzgerald","born":1896,"id":"6b0c50d7f5f9cdfc52bcc299"},"year":1925,"genre":"fiction","read":true,"rating":5,"tags":["classic","american"],"createdAt":"2026-11-29T16:20:39.315Z","updatedAt":"2026-11-29T16:20:39.315Z","id":"6b0c50d7f5f9cdfc52bcc29d"}]
 ```
@@ -175,196 +182,330 @@ Content-Type: application/json; charset=utf-8
 ### 2. One book with populated author
 
 ```sh
-curl.exe --include http://localhost:3000/api/books/6b0c50d7f5f9cdfc52bcc29d
+curl.exe --include --silent --show-error 'http://localhost:3000/api/books/6b0c50d7f5f9cdfc52bcc29d'
 ```
 
 ```http
 HTTP/1.1 200 OK
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count
 Content-Type: application/json; charset=utf-8
+Content-Length: 305
+ETag: W/"131-5h5KSYiX1A7d3iSqaFO9wh6ehAc"
+Date: Sun, 29 Nov 2026 20:44:29 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
 {"title":"The Great Gatsby","author":{"name":"F. Scott Fitzgerald","born":1896,"id":"6b0c50d7f5f9cdfc52bcc299"},"year":1925,"genre":"fiction","read":true,"rating":5,"tags":["classic","american"],"createdAt":"2026-11-29T16:20:39.315Z","updatedAt":"2026-11-29T16:20:39.315Z","id":"6b0c50d7f5f9cdfc52bcc29d"}
 ```
 
-### 3. Create a book (including `Location`)
+### 3. Create a book (including Location)
 
 ```sh
-curl.exe --include -X POST http://localhost:3000/api/books -H "Content-Type: application/json" --data-raw '{"title":"Assignment 10 curl evidence","author":"6b0c50d7f5f9cdfc52bcc299","year":2024,"genre":"science","tags":["evidence"]}'
+curl.exe --include --silent --show-error '-X' 'POST' 'http://localhost:3000/api/books' '-H' 'Content-Type: application/json' '--data-raw' '{"title":"Assignment 10 curl evidence 20261129234428","genre":"science","year":2024,"tags":["evidence"],"author":"6b0c50d7f5f9cdfc52bcc299"}'
 ```
 
 ```http
 HTTP/1.1 201 Created
-Location: /api/books/6b0c84c99318062208645f3e
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count
+Location: /api/books/6b0c8eadc33e81c518881b9e
 Content-Type: application/json; charset=utf-8
+Content-Length: 325
+ETag: W/"145-E/Wc76DmARG9Qe9jeRiNOrw6A30"
+Date: Sun, 29 Nov 2026 20:44:29 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
-{"title":"Assignment 10 curl evidence","author":{"name":"F. Scott Fitzgerald","born":1896,"id":"6b0c50d7f5f9cdfc52bcc299"},"year":2024,"genre":"science","read":false,"rating":null,"tags":["evidence"],"createdAt":"2026-11-29T20:02:17.410Z","updatedAt":"2026-11-29T20:02:17.410Z","id":"6b0c84c99318062208645f3e"}
+{"title":"Assignment 10 curl evidence 20261129234428","author":{"name":"F. Scott Fitzgerald","born":1896,"id":"6b0c50d7f5f9cdfc52bcc299"},"year":2024,"genre":"science","read":false,"rating":null,"tags":["evidence"],"createdAt":"2026-11-29T20:44:29.137Z","updatedAt":"2026-11-29T20:44:29.137Z","id":"6b0c8eadc33e81c518881b9e"}
 ```
 
 ### 4. Invalid book body with per-field details
 
 ```sh
-curl.exe --include -X POST http://localhost:3000/api/books -H "Content-Type: application/json" --data-raw '{"title":"","author":"bad","year":3000,"genre":"wrong"}'
+curl.exe --include --silent --show-error '-X' 'POST' 'http://localhost:3000/api/books' '-H' 'Content-Type: application/json' '--data-raw' '{"title":"","author":"bad","year":3000,"genre":"wrong"}'
 ```
 
 ```http
 HTTP/1.1 400 Bad Request
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count
 Content-Type: application/json; charset=utf-8
+Content-Length: 283
+ETag: W/"11b-0DX9VBAwbaDO7z3TnSvJWquGkqM"
+Date: Sun, 29 Nov 2026 20:44:29 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
 {"error":"Validation failed","details":["Cast to ObjectId failed for value \"bad\" (type string) at path \"author\" for model \"Book\"","Path `title` is required.","Path `year` (3000) is more than maximum allowed value (2026).","`wrong` is not a valid enum value for path `genre`."]}
 ```
 
-### 5. PATCH marks the temporary book as read
+### 5. Statistics before PATCH
 
 ```sh
-curl.exe --include -X PATCH http://localhost:3000/api/books/6b0c84c99318062208645f3e -H "Content-Type: application/json" --data-raw '{"read":true,"rating":4}'
+curl.exe --include --silent --show-error 'http://localhost:3000/api/stats'
 ```
 
 ```http
 HTTP/1.1 200 OK
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count
 Content-Type: application/json; charset=utf-8
+Content-Length: 115
+ETag: W/"73-Wg1ceKQiqDOSKovyuCBfkDzIKDw"
+Date: Sun, 29 Nov 2026 20:44:29 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
-{"title":"Assignment 10 curl evidence","author":{"name":"F. Scott Fitzgerald","born":1896,"id":"6b0c50d7f5f9cdfc52bcc299"},"year":2024,"genre":"science","read":true,"rating":4,"tags":["evidence"],"createdAt":"2026-11-29T20:02:17.410Z","updatedAt":"2026-11-29T20:02:37.407Z","id":"6b0c84c99318062208645f3e"}
+{"total":9,"read":5,"unread":4,"averageRating":4.6,"byGenre":{"fantasy":2,"fiction":2,"science":3,"non-fiction":2}}
 ```
 
-### 6. PUT replaces the full book
+### 6. PATCH marks the temporary book as read
 
 ```sh
-curl.exe --include -X PUT http://localhost:3000/api/books/6b0c84c99318062208645f3e -H "Content-Type: application/json" --data-raw '{"title":"Assignment 10 curl evidence","author":"6b0c50d7f5f9cdfc52bcc299","year":2025,"genre":"science","read":true,"rating":3,"tags":["final"]}'
+curl.exe --include --silent --show-error '-X' 'PATCH' 'http://localhost:3000/api/books/6b0c8eadc33e81c518881b9e' '-H' 'Content-Type: application/json' '--data-raw' '{"read":true,"rating":4}'
 ```
 
 ```http
 HTTP/1.1 200 OK
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count
 Content-Type: application/json; charset=utf-8
+Content-Length: 321
+ETag: W/"141-3vhr6FEuZClVyKNIkgoBC+reocc"
+Date: Sun, 29 Nov 2026 20:44:29 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
-{"title":"Assignment 10 curl evidence","author":{"name":"F. Scott Fitzgerald","born":1896,"id":"6b0c50d7f5f9cdfc52bcc299"},"year":2025,"genre":"science","read":true,"rating":3,"tags":["final"],"createdAt":"2026-11-29T20:02:17.410Z","updatedAt":"2026-11-29T20:02:37.566Z","id":"6b0c84c99318062208645f3e"}
+{"title":"Assignment 10 curl evidence 20261129234428","author":{"name":"F. Scott Fitzgerald","born":1896,"id":"6b0c50d7f5f9cdfc52bcc299"},"year":2024,"genre":"science","read":true,"rating":4,"tags":["evidence"],"createdAt":"2026-11-29T20:44:29.137Z","updatedAt":"2026-11-29T20:44:29.407Z","id":"6b0c8eadc33e81c518881b9e"}
 ```
 
-### 7. Malformed book ID
+### 7. Statistics after PATCH
 
 ```sh
-curl.exe --include http://localhost:3000/api/books/not-an-id
+curl.exe --include --silent --show-error 'http://localhost:3000/api/stats'
+```
+
+```http
+HTTP/1.1 200 OK
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count
+Content-Type: application/json; charset=utf-8
+Content-Length: 115
+ETag: W/"73-/bXTFKMFcM+vAQAsio9sKIjQS44"
+Date: Sun, 29 Nov 2026 20:44:29 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"total":9,"read":6,"unread":3,"averageRating":4.5,"byGenre":{"fantasy":2,"fiction":2,"science":3,"non-fiction":2}}
+```
+
+### 8. PUT replaces the full book
+
+```sh
+curl.exe --include --silent --show-error '-X' 'PUT' 'http://localhost:3000/api/books/6b0c8eadc33e81c518881b9e' '-H' 'Content-Type: application/json' '--data-raw' '{"tags":["final"],"year":2025,"read":true,"title":"Assignment 10 curl evidence 20261129234428","rating":3,"author":"6b0c50d7f5f9cdfc52bcc299","genre":"science"}'
+```
+
+```http
+HTTP/1.1 200 OK
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count
+Content-Type: application/json; charset=utf-8
+Content-Length: 318
+ETag: W/"13e-VohXWOYUULtmhEGtfDNdsNWibgc"
+Date: Sun, 29 Nov 2026 20:44:29 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"title":"Assignment 10 curl evidence 20261129234428","author":{"name":"F. Scott Fitzgerald","born":1896,"id":"6b0c50d7f5f9cdfc52bcc299"},"year":2025,"genre":"science","read":true,"rating":3,"tags":["final"],"createdAt":"2026-11-29T20:44:29.137Z","updatedAt":"2026-11-29T20:44:29.483Z","id":"6b0c8eadc33e81c518881b9e"}
+```
+
+### 9. Malformed book ID
+
+```sh
+curl.exe --include --silent --show-error 'http://localhost:3000/api/books/not-an-id'
 ```
 
 ```http
 HTTP/1.1 400 Bad Request
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count
 Content-Type: application/json; charset=utf-8
+Content-Length: 27
+ETag: W/"1b-b8Y5Y6vo6qbQane07iHn5KJzZdY"
+Date: Sun, 29 Nov 2026 20:44:29 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
 {"error":"Invalid book ID"}
 ```
 
-### 8. Well-formed book ID with no match
+### 10. Well-formed book ID with no match
 
 ```sh
-curl.exe --include http://localhost:3000/api/books/ffffffffffffffffffffffff
+curl.exe --include --silent --show-error 'http://localhost:3000/api/books/a89b42ecdcde400e8f00bbc5'
 ```
 
 ```http
 HTTP/1.1 404 Not Found
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count
 Content-Type: application/json; charset=utf-8
+Content-Length: 26
+ETag: W/"1a-9K7Ys+5Z9m3qczPTmMk82VGBL7g"
+Date: Sun, 29 Nov 2026 20:44:29 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
 {"error":"Book not found"}
 ```
 
-### 9. Well-formed author ID with no match
+### 11. Well-formed author ID with no match
 
 ```sh
-curl.exe --include -X POST http://localhost:3000/api/books -H "Content-Type: application/json" --data-raw '{"title":"Nonexistent author example","author":"000000000000000000000000","year":2020}'
+curl.exe --include --silent --show-error '-X' 'POST' 'http://localhost:3000/api/books' '-H' 'Content-Type: application/json' '--data-raw' '{"title":"Nonexistent author example","year":2020,"author":"e621db90204e4b03b774f4a7"}'
 ```
 
 ```http
 HTTP/1.1 404 Not Found
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count
 Content-Type: application/json; charset=utf-8
+Content-Length: 28
+ETag: W/"1c-yu4/yZKworHlrVJwu+gPo/DHiG4"
+Date: Sun, 29 Nov 2026 20:44:29 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
 {"error":"Author not found"}
 ```
 
-### 10. Duplicate book rejected by MongoDB unique index
+### 12. Duplicate book rejected by MongoDB unique index
 
 ```sh
-curl.exe --include -X POST http://localhost:3000/api/books -H "Content-Type: application/json" --data-raw '{"title":"ASSIGNMENT 10 CURL EVIDENCE","author":"6b0c50d7f5f9cdfc52bcc299","year":2024,"genre":"science"}'
+curl.exe --include --silent --show-error '-X' 'POST' 'http://localhost:3000/api/books' '-H' 'Content-Type: application/json' '--data-raw' '{"title":"ASSIGNMENT 10 CURL EVIDENCE 20261129234428","genre":"science","year":2024,"author":"6b0c50d7f5f9cdfc52bcc299"}'
 ```
 
 ```http
 HTTP/1.1 409 Conflict
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count
 Content-Type: application/json; charset=utf-8
+Content-Length: 54
+ETag: W/"36-aYkkVQJhSCKKctDPFuM/5WxrrGE"
+Date: Sun, 29 Nov 2026 20:44:29 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
 {"error":"A record with these details already exists"}
 ```
 
-### 11. Author deletion rejected while books reference the author
+### 13. Author deletion rejected while books reference the author
 
 ```sh
-curl.exe --include -X DELETE http://localhost:3000/api/authors/6b0c50d7f5f9cdfc52bcc29a
+curl.exe --include --silent --show-error '-X' 'DELETE' 'http://localhost:3000/api/authors/6b0c50d7f5f9cdfc52bcc299'
 ```
 
 ```http
 HTTP/1.1 409 Conflict
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count
 Content-Type: application/json; charset=utf-8
+Content-Length: 49
+ETag: W/"31-FpMRCQXCtdZb55WYkRs0W17wb+o"
+Date: Sun, 29 Nov 2026 20:44:29 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
 {"error":"Cannot delete an author who has books"}
 ```
 
-### 12–13. Delete a book, then request the same ID
+### 14. Delete the temporary book
 
 ```sh
-curl.exe --include -X DELETE http://localhost:3000/api/books/6b0c84c99318062208645f3e
+curl.exe --include --silent --show-error '-X' 'DELETE' 'http://localhost:3000/api/books/6b0c8eadc33e81c518881b9e'
 ```
 
 ```http
 HTTP/1.1 204 No Content
+X-Powered-By: Express
 Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count
+Date: Sun, 29 Nov 2026 20:44:29 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
 ```
 
+### 15. Request the deleted book ID
+
 ```sh
-curl.exe --include http://localhost:3000/api/books/6b0c84c99318062208645f3e
+curl.exe --include --silent --show-error 'http://localhost:3000/api/books/6b0c8eadc33e81c518881b9e'
 ```
 
 ```http
 HTTP/1.1 404 Not Found
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count
 Content-Type: application/json; charset=utf-8
+Content-Length: 26
+ETag: W/"1a-9K7Ys+5Z9m3qczPTmMk82VGBL7g"
+Date: Sun, 29 Nov 2026 20:44:29 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
 {"error":"Book not found"}
-```
-
-### 14–15. Statistics before and after changing read state
-
-Before the PATCH, the temporary book existed but was unread:
-
-```sh
-curl.exe --include http://localhost:3000/api/stats
-```
-
-```http
-HTTP/1.1 200 OK
-Content-Type: application/json; charset=utf-8
-
-{"total":9,"read":5,"unread":4,"averageRating":4.6,"byGenre":{"non-fiction":2,"science":3,"fiction":2,"fantasy":2}}
-```
-
-After PATCH set `read=true` and `rating=4`:
-
-```sh
-curl.exe --include http://localhost:3000/api/stats
-```
-
-```http
-HTTP/1.1 200 OK
-Content-Type: application/json; charset=utf-8
-
-{"total":9,"read":6,"unread":3,"averageRating":4.5,"byGenre":{"non-fiction":2,"science":3,"fiction":2,"fantasy":2}}
 ```
 
 ### 16. Aggregated tags
 
 ```sh
-curl.exe --include http://localhost:3000/api/tags
+curl.exe --include --silent --show-error 'http://localhost:3000/api/tags'
 ```
 
 ```http
 HTTP/1.1 200 OK
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count
 Content-Type: application/json; charset=utf-8
+Content-Length: 324
+ETag: W/"144-/z4DDZ9m2snIvZVkRvva5AdTUO8"
+Date: Sun, 29 Nov 2026 20:44:29 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
 
-[{"count":2,"name":"adventure"},{"count":1,"name":"american"},{"count":2,"name":"classic"},{"count":2,"name":"fantasy"},{"count":1,"name":"final"},{"count":1,"name":"future"},{"count":1,"name":"history"},{"count":1,"name":"humanity"},{"count":1,"name":"physics"},{"count":1,"name":"science"},{"count":1,"name":"space"},{"count":1,"name":"technology"}]
+[{"count":2,"name":"adventure"},{"count":1,"name":"american"},{"count":2,"name":"classic"},{"count":2,"name":"fantasy"},{"count":1,"name":"future"},{"count":1,"name":"history"},{"count":1,"name":"humanity"},{"count":1,"name":"physics"},{"count":1,"name":"science"},{"count":1,"name":"space"},{"count":1,"name":"technology"}]
 ```
+
 
 ### Required read-only mongosh evidence
 
