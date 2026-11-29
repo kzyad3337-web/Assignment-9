@@ -200,6 +200,13 @@ main {
 .book-actions button:hover {
   opacity: 0.85;
 }
+.section-nav { display: flex; gap: 10px; margin-bottom: 24px; }
+.section-nav button, .tag-summary { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 16px; background: white; color: #172554; cursor: pointer; }
+.section-nav button:focus, .section-nav button:hover, .tag-summary:hover { background: #e0e7ff; }
+.tag-chip { margin: 2px 5px 2px 0; border: 0; border-radius: 999px; padding: 4px 9px; color: #3730a3; background: #e0e7ff; cursor: pointer; }
+.tag-summary { display: flex; flex-direction: column; gap: 8px; font-weight: 700; font-size: 18px; }
+.tag-summary small { color: #64748b; font-size: 13px; font-weight: 400; }
+.error-message { padding: 12px; border-radius: 8px; color: #991b1b; background: #fee2e2; }
 .book-actions button,
 .book-card > button {
   padding: 10px;
