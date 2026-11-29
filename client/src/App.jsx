@@ -1,43 +1,389 @@
 import { useCallback, useEffect, useState } from "react";
 import "./App.css";
-import { getBooks, getStats, createBook, updateBook, deleteBook, patchBook, getAuthors, createAuthor, updateAuthor, deleteAuthor, getTags } from "./api/books";
+import {
+  createBook,
+  deleteBook,
+  getBooks,
+  getStats,
+  getTags,
+  patchBook,
+  updateBook,
+} from "./api/books";
+import {
+  createAuthor,
+  deleteAuthor,
+  getAuthors,
+  updateAuthor,
+} from "./api/authors";
 
-const blank = { title: "", author: "", year: "", genre: "fiction", read: false, rating: "", tags: "" };
+const blankBook = {
+  title: "",
+  author: "",
+  year: "",
+  genre: "other",
+  read: false,
+  rating: "",
+  tags: "",
+};
 const genres = ["fiction", "non-fiction", "science", "history", "fantasy", "other"];
+const pageSize = 6;
+
+function errorState(error) {
+  return { message: error.message, details: error.details || [] };
+}
 
 export default function App() {
   const [section, setSection] = useState("books");
-  const [books, setBooks] = useState([]); const [authors, setAuthors] = useState([]); const [tags, setTags] = useState([]); const [stats, setStats] = useState(null); const [pagination, setPagination] = useState(null);
-  const [search, setSearch] = useState(""); const [genre, setGenre] = useState(""); const [tag, setTag] = useState(""); const [read, setRead] = useState(""); const [sort, setSort] = useState("title"); const [order, setOrder] = useState("asc"); const [page, setPage] = useState(1); const [loading, setLoading] = useState(true); const [error, setError] = useState("");
-  const [formOpen, setFormOpen] = useState(false); const [editing, setEditing] = useState(null); const [form, setForm] = useState(blank); const [saving, setSaving] = useState(false);
-  const [authorForm, setAuthorForm] = useState({ name: "", born: "" }); const [editingAuthor, setEditingAuthor] = useState(null);
+  const [books, setBooks] = useState([]);
+  const [authors, setAuthors] = useState([]);
+  const [tags, setTags] = useState([]);
+  const [stats, setStats] = useState(null);
+  const [pagination, setPagination] = useState(null);
+  const [search, setSearch] = useState("");
+  const [genre, setGenre] = useState("");
+  const [authorFilter, setAuthorFilter] = useState("");
+  const [tag, setTag] = useState("");
+  const [read, setRead] = useState("");
+  const [sort, setSort] = useState("createdAt");
+  const [order, setOrder] = useState("asc");
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [bookFormOpen, setBookFormOpen] = useState(false);
+  const [editingBookId, setEditingBookId] = useState(null);
+  const [bookForm, setBookForm] = useState(blankBook);
+  const [savingBook, setSavingBook] = useState(false);
+  const [pendingBookIds, setPendingBookIds] = useState([]);
+  const [authorForm, setAuthorForm] = useState({ name: "", born: "" });
+  const [editingAuthorId, setEditingAuthorId] = useState(null);
+  const [savingAuthor, setSavingAuthor] = useState(false);
 
-  const params = useCallback((p = page) => ({ sort, order, page: p, limit: 6, ...(search.trim() ? { q: search.trim() } : {}), ...(genre ? { genre } : {}), ...(read ? { read } : {}), ...(tag ? { tag } : {}) }), [page, sort, order, search, genre, read, tag]);
-  const refresh = useCallback(async (p = page) => {
-    let [b, s, a, t] = await Promise.all([getBooks(params(p)), getStats(), getAuthors(), getTags()]);
-    const validPage = Math.min(p, Math.max(1, b.pagination.totalPages));
-    if (validPage !== p) { b = await getBooks(params(validPage)); setPage(validPage); }
-    setBooks(b.data); setPagination(b.pagination); setStats(s); setAuthors(a); setTags(t);
-  }, [params, page]);
-  useEffect(() => { const controller = new AbortController(); Promise.all([getBooks(params(), { signal: controller.signal }), getStats({ signal: controller.signal }), getAuthors({ signal: controller.signal }), getTags({ signal: controller.signal })]).then(([b, s, a, t]) => { setBooks(b.data); setPagination(b.pagination); setStats(s); setAuthors(a); setTags(t); }).catch(e => { if (e.name !== "AbortError") setError(e.message); }).finally(() => { if (!controller.signal.aborted) setLoading(false); }); return () => controller.abort(); }, [params]);
+  const query = useCallback((requestedPage = page) => ({
+    sort,
+    order,
+    page: requestedPage,
+    limit: pageSize,
+    ...(search.trim() ? { q: search.trim() } : {}),
+    ...(genre ? { genre } : {}),
+    ...(authorFilter ? { author: authorFilter } : {}),
+    ...(read ? { read } : {}),
+    ...(tag ? { tag } : {}),
+  }), [page, sort, order, search, genre, authorFilter, read, tag]);
 
-  function resetFilters(setter, value) { setter(value); setPage(1); }
-  function editBook(book) { setEditing(book.id); setForm({ title: book.title, author: book.author?.id || "", year: String(book.year), genre: book.genre, read: book.read, rating: book.rating ?? "", tags: (book.tags || []).join(", ") }); setFormOpen(true); }
-  async function submitBook(e) { e.preventDefault(); setSaving(true); setError(""); const data = { ...form, year: Number(form.year), rating: form.read && form.rating !== "" ? Number(form.rating) : null, tags: form.tags.split(",").map(t => t.trim()).filter(Boolean) }; try { editing ? await updateBook(editing, data) : await createBook(data); setForm(blank); setEditing(null); setFormOpen(false); setPage(1); await refresh(1); } catch (e) { setError(e.message); } finally { setSaving(false); } }
-  async function mutateBook(fn) { try { setError(""); await fn(); await refresh(); } catch (e) { setError(e.message); } }
-  async function submitAuthor(e) { e.preventDefault(); try { if (editingAuthor) await updateAuthor(editingAuthor, { name: authorForm.name, ...(authorForm.born ? { born: Number(authorForm.born) } : {}) }); else await createAuthor({ name: authorForm.name, ...(authorForm.born ? { born: Number(authorForm.born) } : {}) }); setAuthorForm({ name: "", born: "" }); setEditingAuthor(null); await refresh(); } catch (e) { setError(e.message); } }
+  const loadAll = useCallback(async (requestedPage = page) => {
+    const [bookResult, statsResult, authorResult, tagResult] = await Promise.all([
+      getBooks(query(requestedPage)),
+      getStats(),
+      getAuthors(),
+      getTags(),
+    ]);
+    const lastPage = Math.max(1, bookResult.pagination.totalPages);
+    const validPage = Math.min(requestedPage, lastPage);
+    if (validPage !== requestedPage) {
+      const corrected = await getBooks(query(validPage));
+      setBooks(corrected.data);
+      setPagination(corrected.pagination);
+      setPage(validPage);
+    } else {
+      setBooks(bookResult.data);
+      setPagination(bookResult.pagination);
+    }
+    setStats(statsResult);
+    setAuthors(authorResult);
+    setTags(tagResult);
+  }, [page, query]);
 
-  return <div><header><h1>Reading List</h1><p>Manage your personal book collection</p></header><main>
-    <nav className="section-nav"><button onClick={() => setSection("books")}>Books</button><button onClick={() => setSection("authors")}>Authors</button><button onClick={() => setSection("tags")}>Tags</button></nav>
-    {error && <p role="alert" className="error-message">{error}</p>}
-    {section === "books" && <><h2>My Library</h2><button onClick={() => { setFormOpen(!formOpen); setEditing(null); setForm(blank); }}>{formOpen ? "Cancel" : "+ Add New Book"}</button>
-      {formOpen && <form onSubmit={submitBook} className="book-form"><h3>{editing ? "Edit Book" : "Add New Book"}</h3><input placeholder="Book title" value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} required maxLength="100"/><select value={form.author} onChange={e => setForm({ ...form, author: e.target.value })} required><option value="">Choose author</option>{authors.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select><input type="number" placeholder="Year" min="1000" max={new Date().getFullYear()} value={form.year} onChange={e => setForm({ ...form, year: e.target.value })} required/><select value={form.genre} onChange={e => setForm({ ...form, genre: e.target.value })}>{genres.map(g => <option key={g}>{g}</option>)}</select><label><input type="checkbox" checked={form.read} onChange={e => setForm({ ...form, read: e.target.checked, rating: e.target.checked ? form.rating : "" })}/> Read</label>{form.read && <select value={form.rating} onChange={e => setForm({ ...form, rating: e.target.value })}><option value="">No rating</option>{[1,2,3,4,5].map(x => <option key={x} value={x}>{x} stars</option>)}</select>}<input placeholder="Tags, separated by commas" value={form.tags} onChange={e => setForm({ ...form, tags: e.target.value })}/><button disabled={saving}>{saving ? "Saving…" : "Save book"}</button></form>}
-      {stats && <section className="stats-grid">{[["Total books", stats.totalBooks],["Read", stats.readBooks],["Unread", stats.unreadBooks],["Average rating", stats.averageRating ?? "N/A"]].map(([label,value]) => <article className="stat-card" key={label}><h3>{label}</h3><p>{value}</p></article>)}</section>}
-      <section className="filters"><input type="search" placeholder="Search title or author" value={search} onChange={e => resetFilters(setSearch, e.target.value)}/><select value={genre} onChange={e => resetFilters(setGenre,e.target.value)}><option value="">All genres</option>{genres.map(g => <option key={g}>{g}</option>)}</select><select value={read} onChange={e => resetFilters(setRead,e.target.value)}><option value="">All books</option><option value="true">Read</option><option value="false">Unread</option></select><select value={tag} onChange={e => resetFilters(setTag,e.target.value)}><option value="">All tags</option>{tags.map(t => <option key={t.name}>{t.name}</option>)}</select><select value={sort} onChange={e => resetFilters(setSort,e.target.value)}>{["title","author","year","rating"].map(s => <option key={s} value={s}>Sort: {s}</option>)}</select><select value={order} onChange={e => resetFilters(setOrder,e.target.value)}><option value="asc">Ascending</option><option value="desc">Descending</option></select></section>
-      {loading ? <p>Loading books…</p> : books.length === 0 ? <p>No books found.</p> : <div className="books-grid">{books.map(b => <article className="book-card" key={b.id}><h3>{b.title}</h3><p>Author: {b.author?.name || "Unknown"}</p><p>Year: {b.year} · {b.genre}</p><p>{b.read ? "Read" : "Unread"} · Rating: {b.rating ?? "—"}</p><p>{(b.tags || []).map(x => <button className="tag-chip" key={x} onClick={() => { setSection("books"); resetFilters(setTag,x); }}>#{x}</button>)}</p>{b.read && <select aria-label={`Rating for ${b.title}`} value={b.rating ?? ""} onChange={e => mutateBook(() => patchBook(b.id,{ rating: e.target.value ? Number(e.target.value) : null }))}><option value="">No rating</option>{[1,2,3,4,5].map(x => <option key={x} value={x}>{x} stars</option>)}</select>}<div className="book-actions"><button onClick={() => mutateBook(() => patchBook(b.id,{ read: !b.read, rating: b.read ? null : b.rating }))}>{b.read ? "Mark unread" : "Mark read"}</button><button onClick={() => editBook(b)}>Edit</button><button className="delete-button" onClick={() => window.confirm("Delete this book?") && mutateBook(() => deleteBook(b.id))}>Delete</button></div></article>)}</div>}
-      {pagination && pagination.totalPages > 1 && <div className="pagination"><button disabled={page <= 1 || loading} onClick={() => setPage(page-1)}>Previous</button><span>Page {pagination.currentPage} of {pagination.totalPages} · {pagination.totalBooks} books</span><button disabled={page >= pagination.totalPages || loading} onClick={() => setPage(page+1)}>Next</button></div>}
-    </>}
-    {section === "authors" && <><h2>Authors</h2><form className="book-form" onSubmit={submitAuthor}><h3>{editingAuthor ? "Edit author" : "Add author"}</h3><input placeholder="Author name" value={authorForm.name} onChange={e => setAuthorForm({ ...authorForm, name: e.target.value })} required/><input type="number" placeholder="Birth year (optional)" min="1000" max={new Date().getFullYear()} value={authorForm.born} onChange={e => setAuthorForm({ ...authorForm, born: e.target.value })}/><button>{editingAuthor ? "Save author" : "Add author"}</button></form><div className="books-grid">{authors.map(a => <article className="book-card" key={a.id}><h3>{a.name}</h3><p>Born: {a.born || "Unknown"}</p><div className="book-actions"><button onClick={() => { setEditingAuthor(a.id); setAuthorForm({ name: a.name, born: a.born || "" }); }}>Edit</button><button className="delete-button" onClick={async () => { if (window.confirm(`Delete ${a.name}?`)) try { await deleteAuthor(a.id); await refresh(); } catch (e) { setError(e.message); } }}>Delete</button></div></article>)}</div></>}
-    {section === "tags" && <><h2>Tags</h2><div className="books-grid">{tags.map(t => <button className="tag-summary" key={t.name} onClick={() => { setTag(t.name); setPage(1); setSection("books"); }}>#{t.name}<small>{t.count} {t.count === 1 ? "book" : "books"}</small></button>)}</div>{tags.length === 0 && <p>No tags yet. Add tags to books to see them here.</p>}</>}
-  </main></div>;
+  useEffect(() => {
+    const controller = new AbortController();
+    Promise.all([
+      getBooks(query(), { signal: controller.signal }),
+      getStats({ signal: controller.signal }),
+      getAuthors({ signal: controller.signal }),
+      getTags({ signal: controller.signal }),
+    ]).then(([bookResult, statsResult, authorResult, tagResult]) => {
+      setBooks(bookResult.data);
+      setPagination(bookResult.pagination);
+      setStats(statsResult);
+      setAuthors(authorResult);
+      setTags(tagResult);
+    }).catch(requestError => {
+      if (requestError.name !== "AbortError") setError(errorState(requestError));
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
+    });
+    return () => controller.abort();
+  }, [query]);
+
+  function changeFilter(setter, value) {
+    setLoading(true);
+    setError(null);
+    setter(value);
+    setPage(1);
+  }
+
+  function beginBookEdit(book) {
+    setEditingBookId(book.id);
+    setBookForm({
+      title: book.title,
+      author: book.author?.id || "",
+      year: String(book.year),
+      genre: book.genre,
+      read: book.read,
+      rating: book.rating ?? "",
+      tags: (book.tags || []).join(", "),
+    });
+    setBookFormOpen(true);
+  }
+
+  async function submitBook(event) {
+    event.preventDefault();
+    setSavingBook(true);
+    setError(null);
+    const data = {
+      ...bookForm,
+      year: Number(bookForm.year),
+      rating: bookForm.read && bookForm.rating !== "" ? Number(bookForm.rating) : null,
+      tags: bookForm.tags.split(",").map(value => value.trim()).filter(Boolean),
+    };
+    try {
+      if (editingBookId) await updateBook(editingBookId, data);
+      else await createBook(data);
+      setBookForm(blankBook);
+      setEditingBookId(null);
+      setBookFormOpen(false);
+      setPage(1);
+      await loadAll(1);
+    } catch (requestError) {
+      setError(errorState(requestError));
+    } finally {
+      setSavingBook(false);
+    }
+  }
+
+  async function mutateBook(bookId, request) {
+    setPendingBookIds(ids => [...ids, bookId]);
+    setError(null);
+    try {
+      await request();
+      await loadAll();
+    } catch (requestError) {
+      setError(errorState(requestError));
+    } finally {
+      setPendingBookIds(ids => ids.filter(id => id !== bookId));
+    }
+  }
+
+  async function navigatePage(nextPage) {
+    setLoading(true);
+    setError(null);
+    try {
+      const result = await getBooks(query(nextPage));
+      setBooks(result.data);
+      setPagination(result.pagination);
+      setPage(nextPage);
+    } catch (requestError) {
+      setError(errorState(requestError));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function submitAuthor(event) {
+    event.preventDefault();
+    setSavingAuthor(true);
+    setError(null);
+    const data = {
+      name: authorForm.name,
+      ...(authorForm.born ? { born: Number(authorForm.born) } : {}),
+    };
+    try {
+      if (editingAuthorId) await updateAuthor(editingAuthorId, data);
+      else await createAuthor(data);
+      setAuthorForm({ name: "", born: "" });
+      setEditingAuthorId(null);
+      await loadAll();
+    } catch (requestError) {
+      setError(errorState(requestError));
+    } finally {
+      setSavingAuthor(false);
+    }
+  }
+
+  async function removeAuthor(author) {
+    if (!window.confirm(`Delete ${author.name}?`)) return;
+    setError(null);
+    try {
+      await deleteAuthor(author.id);
+      await loadAll();
+    } catch (requestError) {
+      setError(errorState(requestError));
+    }
+  }
+
+  return (
+    <div>
+      <header>
+        <h1>Reading List</h1>
+        <p>Manage your personal book collection</p>
+      </header>
+      <main>
+        <nav className="section-nav" aria-label="Reading list sections">
+          <button type="button" onClick={() => setSection("books")}>Books</button>
+          <button type="button" onClick={() => setSection("authors")}>Authors</button>
+          <button type="button" onClick={() => setSection("tags")}>Tags</button>
+        </nav>
+
+        {error && (
+          <div role="alert" className="error-message">
+            <p>{error.message}</p>
+            {error.details.length > 0 && <ul>{error.details.map((detail, i) => <li key={i}>{detail}</li>)}</ul>}
+          </div>
+        )}
+
+        {section === "books" && (
+          <>
+            <h2>My Library</h2>
+            <button type="button" onClick={() => {
+              setBookFormOpen(open => !open);
+              setEditingBookId(null);
+              setBookForm(blankBook);
+            }}>{bookFormOpen ? "Cancel" : "+ Add New Book"}</button>
+            {bookFormOpen && (
+              <form onSubmit={submitBook} className="book-form">
+                <h3>{editingBookId ? "Edit Book" : "Add New Book"}</h3>
+                <input placeholder="Book title" value={bookForm.title} onChange={event => setBookForm({ ...bookForm, title: event.target.value })} required maxLength="100" />
+                <select value={bookForm.author} onChange={event => setBookForm({ ...bookForm, author: event.target.value })} required>
+                  <option value="">Choose author</option>
+                  {authors.map(author => <option key={author.id} value={author.id}>{author.name}</option>)}
+                </select>
+                <input type="number" placeholder="Year" min="1000" max={new Date().getFullYear()} value={bookForm.year} onChange={event => setBookForm({ ...bookForm, year: event.target.value })} required />
+                <select value={bookForm.genre} onChange={event => setBookForm({ ...bookForm, genre: event.target.value })}>
+                  {genres.map(value => <option key={value} value={value}>{value}</option>)}
+                </select>
+                <label><input type="checkbox" checked={bookForm.read} onChange={event => setBookForm({ ...bookForm, read: event.target.checked, rating: event.target.checked ? bookForm.rating : "" })} /> Read</label>
+                {bookForm.read && (
+                  <select value={bookForm.rating} onChange={event => setBookForm({ ...bookForm, rating: event.target.value })}>
+                    <option value="">No rating</option>
+                    {[1, 2, 3, 4, 5].map(value => <option key={value} value={value}>{value} stars</option>)}
+                  </select>
+                )}
+                <input placeholder="Tags, separated by commas (up to 5)" value={bookForm.tags} onChange={event => setBookForm({ ...bookForm, tags: event.target.value })} />
+                <button type="submit" disabled={savingBook}>{savingBook ? "Saving…" : "Save book"}</button>
+              </form>
+            )}
+
+            {stats && (
+              <section className="stats-grid">
+                {[["Total books", stats.total], ["Read", stats.read], ["Unread", stats.unread], ["Average rating", stats.averageRating ?? "N/A"]].map(([label, value]) => (
+                  <article className="stat-card" key={label}><h3>{label}</h3><p>{value}</p></article>
+                ))}
+              </section>
+            )}
+
+            <section className="filters" aria-label="Filter books">
+              <input type="search" placeholder="Search book title" value={search} onChange={event => changeFilter(setSearch, event.target.value)} />
+              <select aria-label="Filter by author" value={authorFilter} onChange={event => changeFilter(setAuthorFilter, event.target.value)}>
+                <option value="">All authors</option>
+                {authors.map(author => <option key={author.id} value={author.id}>{author.name}</option>)}
+              </select>
+              <select aria-label="Filter by genre" value={genre} onChange={event => changeFilter(setGenre, event.target.value)}>
+                <option value="">All genres</option>
+                {genres.map(value => <option key={value} value={value}>{value}</option>)}
+              </select>
+              <select aria-label="Filter by reading status" value={read} onChange={event => changeFilter(setRead, event.target.value)}>
+                <option value="">All books</option><option value="true">Read</option><option value="false">Unread</option>
+              </select>
+              <select aria-label="Filter by tag" value={tag} onChange={event => changeFilter(setTag, event.target.value)}>
+                <option value="">All tags</option>
+                {tags.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
+              </select>
+              <select aria-label="Sort books" value={sort} onChange={event => changeFilter(setSort, event.target.value)}>
+                {["title", "year", "rating", "createdAt"].map(value => <option key={value} value={value}>Sort: {value}</option>)}
+              </select>
+              <select aria-label="Sort direction" value={order} onChange={event => changeFilter(setOrder, event.target.value)}>
+                <option value="asc">Ascending</option><option value="desc">Descending</option>
+              </select>
+            </section>
+
+            {loading ? <p>Loading books…</p> : books.length === 0 ? <p>No books found.</p> : (
+              <div className="books-grid">
+                {books.map(book => {
+                  const busy = pendingBookIds.includes(book.id);
+                  return (
+                    <article className="book-card" key={book.id}>
+                      <h3>{book.title}</h3>
+                      <p>Author: {book.author?.name || "Unknown"}</p>
+                      <p>Year: {book.year} · {book.genre}</p>
+                      <p>{book.read ? "Read" : "Unread"} · Rating: {book.rating ?? "—"}</p>
+                      <p>{(book.tags || []).map(value => <button className="tag-chip" key={value} type="button" onClick={() => changeFilter(setTag, value)}>#{value}</button>)}</p>
+                      {book.read && (
+                        <select disabled={busy} aria-label={`Rating for ${book.title}`} value={book.rating ?? ""} onChange={event => mutateBook(book.id, () => patchBook(book.id, { rating: event.target.value ? Number(event.target.value) : null }))}>
+                          <option value="">No rating</option>
+                          {[1, 2, 3, 4, 5].map(value => <option key={value} value={value}>{value} stars</option>)}
+                        </select>
+                      )}
+                      <div className="book-actions">
+                        <button type="button" disabled={busy} onClick={() => mutateBook(book.id, () => patchBook(book.id, { read: !book.read, rating: book.read ? null : book.rating }))}>{book.read ? "Mark unread" : "Mark read"}</button>
+                        <button type="button" disabled={busy} onClick={() => beginBookEdit(book)}>Edit</button>
+                        <button type="button" disabled={busy} className="delete-button" onClick={() => window.confirm("Delete this book?") && mutateBook(book.id, () => deleteBook(book.id))}>Delete</button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+
+            {pagination?.totalPages > 1 && (
+              <div className="pagination">
+                <button type="button" disabled={page <= 1 || loading} onClick={() => navigatePage(page - 1)}>Previous</button>
+                <span>Page {pagination.currentPage} of {pagination.totalPages} · {pagination.totalBooks} books</span>
+                <button type="button" disabled={page >= pagination.totalPages || loading} onClick={() => navigatePage(page + 1)}>Next</button>
+              </div>
+            )}
+          </>
+        )}
+
+        {section === "authors" && (
+          <>
+            <h2>Authors</h2>
+            <form className="book-form" onSubmit={submitAuthor}>
+              <h3>{editingAuthorId ? "Edit author" : "Add author"}</h3>
+              <input placeholder="Author name" value={authorForm.name} onChange={event => setAuthorForm({ ...authorForm, name: event.target.value })} required />
+              <input type="number" placeholder="Birth year (optional)" min="1000" max={new Date().getFullYear()} value={authorForm.born} onChange={event => setAuthorForm({ ...authorForm, born: event.target.value })} />
+              <button type="submit" disabled={savingAuthor}>{savingAuthor ? "Saving…" : editingAuthorId ? "Save author" : "Add author"}</button>
+            </form>
+            {authors.length === 0 ? <p>No authors yet.</p> : (
+              <div className="books-grid">
+                {authors.map(author => (
+                  <article className="book-card" key={author.id}>
+                    <h3>{author.name}</h3>
+                    <p>Born: {author.born || "Unknown"}</p>
+                    <div className="book-actions">
+                      <button type="button" onClick={() => { setEditingAuthorId(author.id); setAuthorForm({ name: author.name, born: author.born || "" }); }}>Edit</button>
+                      <button type="button" className="delete-button" onClick={() => removeAuthor(author)}>Delete</button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+
+        {section === "tags" && (
+          <>
+            <h2>Tags</h2>
+            {tags.length === 0 ? <p>No tags yet. Add tags to books to see them here.</p> : (
+              <div className="books-grid">
+                {tags.map(item => (
+                  <button className="tag-summary" type="button" key={item.name} onClick={() => { setSection("books"); changeFilter(setTag, item.name); }}>
+                    #{item.name}<small>{item.count} {item.count === 1 ? "book" : "books"}</small>
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </main>
+    </div>
+  );
 }
