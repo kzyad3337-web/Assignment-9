@@ -6,34 +6,45 @@ import { connectDB } from "./config/database.js";
 import authorsRouter from "./routes/authors.js";
 import Author from "./models/Author.js";
 import Book from "./models/Book.js";
-import { validateBookData } from "./validate.js";
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 const genres = ["fiction", "non-fiction", "science", "history", "fantasy", "other"];
+const bookFields = ["title", "author", "year", "genre", "read", "rating", "tags"];
 
-app.use(cors({ origin: process.env.CLIENT_ORIGIN || "http://localhost:5173" }));
+app.use(cors({ origin: process.env.CLIENT_ORIGIN || "http://localhost:5173", exposedHeaders: ["X-Total-Count"] }));
 app.use(express.json());
 app.use("/api/authors", authorsRouter);
 app.get("/", (req, res) => res.json({ message: "Reading List API is running" }));
 
-function validId(id) { return mongoose.isValidObjectId(id); }
+function validId(id) { return mongoose.isObjectIdOrHexString(id); }
 function invalidId(res, type = "book") { return res.status(400).json({ error: `Invalid ${type} ID` }); }
 function validationError(res, errors) { return res.status(400).json({ error: "Validation failed", details: errors }); }
-function mapBookData(data) {
-  return { ...data, author: data.author };
+function escapedRegex(value) { return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+function validatePayloadShape(body, allowedFields, partial = false) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { valid: false, errors: ["Request body must be a JSON object."] };
+  const errors = Object.keys(body).filter(field => !allowedFields.includes(field)).map(field => `Unknown field: ${field}.`);
+  if (partial && Object.keys(body).length === 0) errors.push("At least one field is required.");
+  return { valid: errors.length === 0, errors };
+}
+async function documentValidationErrors(document) {
+  try { await document.validate(); return []; }
+  catch (error) {
+    if (error.name !== "ValidationError") throw error;
+    return Object.values(error.errors).map(item => item.message);
+  }
 }
 
 app.get("/api/books", async (req, res, next) => {
   try {
-    const allowed = ["genre", "read", "q", "sort", "order", "limit", "page", "tag"];
+    const allowed = ["genre", "read", "author", "tag", "q", "sort", "order", "limit", "page"];
     const unknown = Object.keys(req.query).find(key => !allowed.includes(key));
     if (unknown) return res.status(400).json({ error: `Unknown query parameter: ${unknown}` });
     for (const [key, value] of Object.entries(req.query)) if (Array.isArray(value)) return res.status(400).json({ error: `Duplicate query parameter: ${key}` });
-    const { genre, read, q, tag, sort = "title", order = "asc", limit = "50", page = "1" } = req.query;
+    const { genre, read, author, q, tag, sort = "createdAt", order = "asc", limit = "10", page = "1" } = req.query;
     if (genre && !genres.includes(genre)) return res.status(400).json({ error: "Invalid genre" });
     if (read !== undefined && !["true", "false"].includes(read)) return res.status(400).json({ error: "Read must be true or false" });
-    if (!(["title", "author", "year", "rating"].includes(sort))) return res.status(400).json({ error: "Invalid sort field" });
+    if (!(["title", "year", "rating", "createdAt"].includes(sort))) return res.status(400).json({ error: "Invalid sort field" });
     if (!["asc", "desc"].includes(order)) return res.status(400).json({ error: "Order must be asc or desc" });
     const pageNumber = Number(page), limitNumber = Number(limit);
     if (!Number.isInteger(pageNumber) || pageNumber < 1) return res.status(400).json({ error: "Page must be a positive integer" });
@@ -41,27 +52,19 @@ app.get("/api/books", async (req, res, next) => {
     const filter = {};
     if (genre) filter.genre = genre;
     if (read !== undefined) filter.read = read === "true";
-    if (tag) filter.tags = tag.trim().toLowerCase();
-    if (q?.trim()) {
-      const matching = await Author.find({ name: { $regex: q.trim(), $options: "i" } }).distinct("_id");
-      filter.$or = [{ title: { $regex: q.trim(), $options: "i" } }, { author: { $in: matching } }];
+    if (author) {
+      if (!validId(author)) return res.status(400).json({ error: "Invalid author ID" });
+      filter.author = author;
     }
+    if (tag) filter.tags = tag.trim().toLowerCase();
+    if (q?.trim()) filter.title = { $regex: escapedRegex(q.trim()), $options: "i" };
     const totalBooks = await Book.countDocuments(filter);
     let books;
-    if (sort === "author") {
-      books = await Book.find(filter).populate("author", "name born");
-      books.sort((a, b) => {
-        const authorOrder = (a.author?.name || "").localeCompare(b.author?.name || "");
-        const titleOrder = a.title.localeCompare(b.title);
-        return (authorOrder || titleOrder) * (order === "asc" ? 1 : -1);
-      });
-      books = books.slice((pageNumber - 1) * limitNumber, pageNumber * limitNumber);
-    } else {
-      books = await Book.find(filter).populate("author", "name born")
-        .sort({ [sort]: order === "asc" ? 1 : -1 })
-        .skip((pageNumber - 1) * limitNumber).limit(limitNumber);
-    }
-    res.json({ data: books, pagination: { totalBooks, totalPages: Math.ceil(totalBooks / limitNumber), currentPage: pageNumber, limit: limitNumber } });
+    books = await Book.find(filter).populate("author", "name born")
+      .sort({ [sort]: order === "asc" ? 1 : -1 })
+      .skip((pageNumber - 1) * limitNumber).limit(limitNumber);
+    res.set("X-Total-Count", String(totalBooks));
+    res.json(books);
   } catch (error) { next(error); }
 });
 
@@ -76,35 +79,55 @@ app.get("/api/books/:id", async (req, res, next) => {
 
 app.post("/api/books", async (req, res, next) => {
   try {
-    const result = validateBookData(req.body);
+    const result = validatePayloadShape(req.body, bookFields);
     if (!result.valid) return validationError(res, result.errors);
-    if (!validId(result.data.author) || !await Author.exists({ _id: result.data.author })) return res.status(400).json({ error: "Valid author ID is required" });
-    const book = await Book.create(mapBookData(result.data));
-    res.status(201).json(await book.populate("author", "name born"));
+    const book = new Book(req.body);
+    const errors = await documentValidationErrors(book);
+    if (errors.length) return validationError(res, errors);
+    if (!await Author.exists({ _id: book.author })) return res.status(404).json({ error: "Author not found" });
+    await book.save();
+    res.location(`/api/books/${book.id}`).status(201).json(await book.populate("author", "name born"));
   } catch (error) { next(error); }
 });
 
 app.put("/api/books/:id", async (req, res, next) => {
   try {
     if (!validId(req.params.id)) return invalidId(res);
-    const result = validateBookData(req.body);
-    if (!result.valid) return validationError(res, result.errors);
-    if (!validId(result.data.author) || !await Author.exists({ _id: result.data.author })) return res.status(400).json({ error: "Valid author ID is required" });
-    const book = await Book.findByIdAndUpdate(req.params.id, result.data, { returnDocument: "after", runValidators: true }).populate("author", "name born");
+    const book = await Book.findById(req.params.id);
     if (!book) return res.status(404).json({ error: "Book not found" });
-    res.json(book);
+    const result = validatePayloadShape(req.body, bookFields);
+    if (!result.valid) return validationError(res, result.errors);
+    const replacement = new Book(req.body);
+    const errors = await documentValidationErrors(replacement);
+    if (errors.length) return validationError(res, errors);
+    if (!await Author.exists({ _id: replacement.author })) return res.status(404).json({ error: "Author not found" });
+    book.set({
+      title: replacement.title,
+      author: replacement.author,
+      year: replacement.year,
+      genre: replacement.genre,
+      read: replacement.read,
+      rating: replacement.rating,
+      tags: replacement.tags
+    });
+    await book.save();
+    res.json(await book.populate("author", "name born"));
   } catch (error) { next(error); }
 });
 
 app.patch("/api/books/:id", async (req, res, next) => {
   try {
     if (!validId(req.params.id)) return invalidId(res);
-    const result = validateBookData(req.body, true);
+    const result = validatePayloadShape(req.body, bookFields, true);
     if (!result.valid) return validationError(res, result.errors);
-    if (result.data.author && (!validId(result.data.author) || !await Author.exists({ _id: result.data.author }))) return res.status(400).json({ error: "Valid author ID is required" });
     const current = await Book.findById(req.params.id);
     if (!current) return res.status(404).json({ error: "Book not found" });
-    Object.assign(current, result.data);
+    if (req.body.author !== undefined && !validId(req.body.author)) return invalidId(res, "author");
+    if (req.body.author !== undefined && !await Author.exists({ _id: req.body.author })) return res.status(404).json({ error: "Author not found" });
+    const candidate = new Book({ ...current.toObject({ transform: false, virtuals: false }), ...req.body });
+    const errors = await documentValidationErrors(candidate);
+    if (errors.length) return validationError(res, errors);
+    Object.assign(current, req.body);
     await current.save();
     res.json(await current.populate("author", "name born"));
   } catch (error) { next(error); }
@@ -128,13 +151,13 @@ app.get("/api/tags", async (req, res, next) => {
 
 app.get("/api/stats", async (req, res, next) => {
   try {
-    const [totalBooks, readBooks, rated] = await Promise.all([Book.countDocuments(), Book.countDocuments({ read: true }), Book.aggregate([{ $match: { rating: { $ne: null } } }, { $group: { _id: null, count: { $sum: 1 }, average: { $avg: "$rating" } } }])]);
+    const [total, read, rated] = await Promise.all([Book.countDocuments(), Book.countDocuments({ read: true }), Book.aggregate([{ $match: { rating: { $ne: null } } }, { $group: { _id: null, average: { $avg: "$rating" } } }])]);
     const grouped = await Book.aggregate([{ $group: { _id: "$genre", count: { $sum: 1 } } }]);
-    res.json({ totalBooks, readBooks, unreadBooks: totalBooks - readBooks, ratedBooks: rated[0]?.count || 0, averageRating: rated[0] ? Number(rated[0].average.toFixed(2)) : null, booksByGenre: Object.fromEntries(grouped.map(item => [item._id, item.count])) });
+    res.json({ total, read, unread: total - read, averageRating: rated[0] ? Number(rated[0].average.toFixed(2)) : null, byGenre: Object.fromEntries(grouped.map(item => [item._id, item.count])) });
   } catch (error) { next(error); }
 });
 
-app.use("/api", (req, res) => res.status(404).json({ error: "API endpoint not found" }));
+app.use("/api", (req, res) => res.status(404).json({ error: "Not found" }));
 app.use((err, req, res, next) => {
   if (err instanceof SyntaxError && err.status === 400) return res.status(400).json({ error: "Invalid JSON format" });
   if (err.code === 11000) return res.status(409).json({ error: "A record with these details already exists" });

@@ -4,6 +4,22 @@ import mongoose from "mongoose";
 import Author from "../models/Author.js";
 import Book from "../models/Book.js";
 
+const authorFields = ["name", "born"];
+const sendValidationError = (res, details) => res.status(400).json({ error: "Validation failed", details });
+function validatePayloadShape(body, partial = false) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { valid: false, errors: ["Request body must be a JSON object."] };
+  const errors = Object.keys(body).filter(field => !authorFields.includes(field)).map(field => `Unknown field: ${field}.`);
+  if (partial && Object.keys(body).length === 0) errors.push("At least one field is required.");
+  return { valid: errors.length === 0, errors };
+}
+async function documentValidationErrors(document) {
+  try { await document.validate(); return []; }
+  catch (error) {
+    if (error.name !== "ValidationError") throw error;
+    return Object.values(error.errors).map(item => item.message);
+  }
+}
+
 const router = express.Router();
 
 // GET all authors
@@ -19,7 +35,7 @@ router.get("/", async (req, res, next) => {
 // GET author by ID
 router.get("/:id", async (req, res, next) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) {
       return res.status(400).json({ error: "Invalid author ID" });
     }
 
@@ -38,15 +54,13 @@ router.get("/:id", async (req, res, next) => {
 // POST author
 router.post("/", async (req, res, next) => {
   try {
-    const { name, born } = req.body;
-
-    if (!name || typeof name !== "string" || !name.trim()) {
-      return res.status(400).json({ error: "Valid name is required" });
-    }
-
-    const author = await Author.create({ name: name.trim(), born });
-
-    res.status(201).json(author);
+    const shape = validatePayloadShape(req.body);
+    if (!shape.valid) return sendValidationError(res, shape.errors);
+    const author = new Author(req.body);
+    const errors = await documentValidationErrors(author);
+    if (errors.length) return sendValidationError(res, errors);
+    await author.save();
+    res.location(`/api/authors/${author.id}`).status(201).json(author);
   } catch (error) {
     next(error);
   }
@@ -55,26 +69,20 @@ router.post("/", async (req, res, next) => {
 // PUT author
 router.put("/:id", async (req, res, next) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) {
       return res.status(400).json({ error: "Invalid author ID" });
     }
 
-    if (!req.body || typeof req.body !== "object" || Array.isArray(req.body) || Object.keys(req.body).some(key => !["name", "born"].includes(key))) {
-      return res.status(400).json({ error: "Only name and born fields are accepted" });
-    }
-    if (req.body.name !== undefined && (typeof req.body.name !== "string" || !req.body.name.trim())) {
-      return res.status(400).json({ error: "Valid name is required" });
-    }
-    const author = await Author.findByIdAndUpdate(
-      req.params.id,
-      { ...req.body, ...(req.body.name ? { name: req.body.name.trim() } : {}) },
-      { returnDocument: "after", runValidators: true }
-    );
-
+    const author = await Author.findById(req.params.id);
     if (!author) {
       return res.status(404).json({ error: "Author not found" });
     }
-
+    const shape = validatePayloadShape(req.body, true);
+    if (!shape.valid) return sendValidationError(res, shape.errors);
+    author.set(req.body);
+    const errors = await documentValidationErrors(author);
+    if (errors.length) return sendValidationError(res, errors);
+    await author.save();
     res.json(author);
   } catch (error) {
     next(error);
@@ -84,7 +92,7 @@ router.put("/:id", async (req, res, next) => {
 // DELETE author
 router.delete("/:id", async (req, res, next) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) {
       return res.status(400).json({ error: "Invalid author ID" });
     }
 
@@ -103,8 +111,7 @@ router.delete("/:id", async (req, res, next) => {
     }
 
     await author.deleteOne();
-
-    res.status(200).json({ message: "Author deleted" });
+    res.status(204).end();
   } catch (error) {
     next(error);
   }

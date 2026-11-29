@@ -20,11 +20,12 @@ const bookSchema = new mongoose.Schema(
       type: Number,
       required: true,
       min: 1000,
-      max: new Date().getFullYear()
+      max: new Date().getFullYear(),
+      validate: { validator: Number.isInteger, message: "Year must be an integer." }
     },
     genre: {
       type: String,
-      required: true,
+      default: "other",
       enum: [
         "fiction",
         "non-fiction",
@@ -43,16 +44,21 @@ const bookSchema = new mongoose.Schema(
       default: null,
       min: 1,
       max: 5,
-      validate: {
-        validator(value) {
-          return this.read || value === null;
+      validate: [
+        {
+          validator: value => value === null || Number.isInteger(value),
+          message: "Rating must be an integer."
         },
-        message: "Unread books cannot have a rating."
-      }
+        {
+          validator(value) { return this.read || value === null; },
+          message: "Unread books cannot have a rating."
+        }
+      ]
     },
     tags: {
-      type: [String],
-      default: []
+      type: [{ type: String, trim: true, lowercase: true, minlength: 1, maxlength: 20 }],
+      default: [],
+      validate: { validator: tags => tags.length <= 5, message: "A book can have at most 5 tags." }
     }
   },
   {
