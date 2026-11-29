@@ -14,7 +14,8 @@ const ALLOWED_FIELDS = [
   "year",
   "genre",
   "read",
-  "rating"
+  "rating",
+  "tags"
 ];
 
 export function validateBookData(data, partial = false) {
@@ -111,6 +112,10 @@ export function validateBookData(data, partial = false) {
     }
   }
 
+  if ("tags" in data && (!Array.isArray(data.tags) || data.tags.length > 20 || data.tags.some(tag => typeof tag !== "string" || !tag.trim() || tag.trim().length > 30))) {
+    errors.push("Tags must be an array of up to 20 non-empty strings (30 characters maximum each).");
+  }
+
   if (data.read === false && data.rating != null) {
     errors.push("An unread book cannot have a rating.");
   }
@@ -125,10 +130,9 @@ export function validateBookData(data, partial = false) {
   const cleanData = {};
 
   for (const field of fields) {
-    cleanData[field] =
-      typeof data[field] === "string"
-        ? data[field].trim()
-        : data[field];
+    cleanData[field] = field === "tags"
+      ? [...new Set(data[field].map(tag => tag.trim().toLowerCase()))]
+      : typeof data[field] === "string" ? data[field].trim() : data[field];
   }
 
   return {

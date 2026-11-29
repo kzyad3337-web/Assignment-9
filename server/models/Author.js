@@ -1,25 +1,32 @@
 
 import mongoose from "mongoose";
+import { transformDocument } from "./transform.js";
 
 const authorSchema = new mongoose.Schema(
   {
     name: {
       type: String,
-      required: [true, "Author name is required"],
+      required: true,
       trim: true,
       minlength: 1,
       maxlength: 100
     },
-
-    bio: {
-      type: String,
-      trim: true,
-      default: ""
+    born: {
+      type: Number,
+      min: 1000,
+      max: new Date().getFullYear()
     }
   },
   {
-    timestamps: true
+    timestamps: true,
+    toJSON: { transform: transformDocument },
+    toObject: { transform: transformDocument }
   }
+);
+
+authorSchema.index(
+  { name: 1 },
+  { unique: true, collation: { locale: "en", strength: 2 } }
 );
 
 const Author = mongoose.model("Author", authorSchema);
