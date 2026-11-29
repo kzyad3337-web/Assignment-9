@@ -8,8 +8,9 @@ const authorFields = ["name", "born"];
 const sendValidationError = (res, details) => res.status(400).json({ error: "Validation failed", details });
 function validatePayloadShape(body, partial = false) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { valid: false, errors: ["Request body must be a JSON object."] };
-  const errors = Object.keys(body).filter(field => !authorFields.includes(field)).map(field => `Unknown field: ${field}.`);
-  if (partial && Object.keys(body).length === 0) errors.push("At least one field is required.");
+  const errors = partial && !Object.keys(body).some(field => authorFields.includes(field))
+    ? ["At least one recognized field is required."]
+    : [];
   return { valid: errors.length === 0, errors };
 }
 async function documentValidationErrors(document) {

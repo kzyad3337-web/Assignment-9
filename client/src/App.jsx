@@ -194,7 +194,7 @@ export default function App() {
     setError(null);
     const data = {
       name: authorForm.name,
-      ...(authorForm.born ? { born: Number(authorForm.born) } : {}),
+      born: authorForm.born ? Number(authorForm.born) : null,
     };
     try {
       if (editingAuthorId) await updateAuthor(editingAuthorId, data);
@@ -352,7 +352,7 @@ export default function App() {
               <input type="number" placeholder="Birth year (optional)" min="1000" max={new Date().getFullYear()} value={authorForm.born} onChange={event => setAuthorForm({ ...authorForm, born: event.target.value })} />
               <button type="submit" disabled={savingAuthor}>{savingAuthor ? "Saving…" : editingAuthorId ? "Save author" : "Add author"}</button>
             </form>
-            {authors.length === 0 ? <p>No authors yet.</p> : (
+            {loading ? <p>Loading authors…</p> : authors.length === 0 ? <p>No authors yet.</p> : (
               <div className="books-grid">
                 {authors.map(author => (
                   <article className="book-card" key={author.id}>
@@ -372,7 +372,7 @@ export default function App() {
         {section === "tags" && (
           <>
             <h2>Tags</h2>
-            {tags.length === 0 ? <p>No tags yet. Add tags to books to see them here.</p> : (
+            {loading ? <p>Loading tags…</p> : tags.length === 0 ? <p>No tags yet. Add tags to books to see them here.</p> : (
               <div className="books-grid">
                 {tags.map(item => (
                   <button className="tag-summary" type="button" key={item.name} onClick={() => { setSection("books"); changeFilter(setTag, item.name); }}>

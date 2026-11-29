@@ -23,8 +23,9 @@ function validationError(res, errors) { return res.status(400).json({ error: "Va
 function escapedRegex(value) { return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
 function validatePayloadShape(body, allowedFields, partial = false) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { valid: false, errors: ["Request body must be a JSON object."] };
-  const errors = Object.keys(body).filter(field => !allowedFields.includes(field)).map(field => `Unknown field: ${field}.`);
-  if (partial && Object.keys(body).length === 0) errors.push("At least one field is required.");
+  const errors = partial && !Object.keys(body).some(field => allowedFields.includes(field))
+    ? ["At least one recognized field is required."]
+    : [];
   return { valid: errors.length === 0, errors };
 }
 async function documentValidationErrors(document) {
@@ -151,9 +152,9 @@ app.get("/api/tags", async (req, res, next) => {
 
 app.get("/api/stats", async (req, res, next) => {
   try {
-    const [total, read, rated] = await Promise.all([Book.countDocuments(), Book.countDocuments({ read: true }), Book.aggregate([{ $match: { rating: { $ne: null } } }, { $group: { _id: null, average: { $avg: "$rating" } } }])]);
+    const [total, read, rated] = await Promise.all([Book.countDocuments(), Book.countDocuments({ read: true }), Book.aggregate([{ $match: { rating: { $type: "number" } } }, { $group: { _id: null, average: { $avg: "$rating" } } }])]);
     const grouped = await Book.aggregate([{ $group: { _id: "$genre", count: { $sum: 1 } } }]);
-    res.json({ total, read, unread: total - read, averageRating: rated[0] ? Number(rated[0].average.toFixed(2)) : null, byGenre: Object.fromEntries(grouped.map(item => [item._id, item.count])) });
+    res.json({ total, read, unread: total - read, averageRating: rated[0]?.average == null ? null : Number(rated[0].average.toFixed(2)), byGenre: Object.fromEntries(grouped.map(item => [item._id, item.count])) });
   } catch (error) { next(error); }
 });
 
