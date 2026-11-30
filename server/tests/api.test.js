@@ -133,6 +133,27 @@ test("GET tags aggregates tag counts", async () => { const r=await request("/tag
 test("GET stats returns the documented live collection shape", async () => { const r=await request("/stats"); const d=await json(r); const total=await Book.countDocuments(); const read=await Book.countDocuments({read:true}); const rated=await Book.aggregate([{$match:{rating:{$ne:null}}},{$group:{_id:null,average:{$avg:"$rating"}}}]); const genres=await Book.aggregate([{$group:{_id:"$genre",count:{$sum:1}}}]); assert.equal(r.status,200); assert.deepEqual(d,{total,read,unread:total-read,averageRating:rated[0]?Number(rated[0].average.toFixed(2)):null,byGenre:Object.fromEntries(genres.map(item=>[item._id,item.count]))}); });
 test("author deletion is blocked while books exist", async () => { const r=await request(`/authors/${authorId}`,{method:"DELETE"}); assert.equal(r.status,409); });
 test("author endpoints validate IDs", async () => { const r=await request("/authors/not-an-id"); assert.equal(r.status,400); });
+test("POST authors returns validation details for an empty name and invalid birth year", async () => {
+  const response = await request("/authors", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "   ", born: 2020.5 }) });
+  const data = await json(response);
+  assert.equal(response.status, 400);
+  assert.equal(data.error, "Validation failed");
+  assert.ok(Array.isArray(data.details));
+  assert.ok(data.details.some(detail => /name|required/i.test(detail)));
+  assert.ok(data.details.some(detail => /Birth year must be an integer/i.test(detail)));
+});
+test("PUT authors returns validation details and does not persist invalid data", async () => {
+  const response = await request(`/authors/${authorId}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "   ", born: 2020.5 }) });
+  const data = await json(response);
+  assert.equal(response.status, 400);
+  assert.equal(data.error, "Validation failed");
+  assert.ok(Array.isArray(data.details));
+  assert.ok(data.details.some(detail => /name|required/i.test(detail)));
+  assert.ok(data.details.some(detail => /Birth year must be an integer/i.test(detail)));
+  const savedAuthor = await json(await request(`/authors/${authorId}`));
+  assert.equal(savedAuthor.name, unique);
+  assert.equal(savedAuthor.born, 1980);
+});
 test("author lookup distinguishes a valid but missing ID", async () => { const r=await request(`/authors/${new mongoose.Types.ObjectId()}`); assert.equal(r.status,404); assert.deepEqual(await json(r),{error:"Author not found"}); });
 test("authors are sorted by name and duplicate names return 409", async () => { const r=await request("/authors"); const d=await json(r); assert.equal(r.status,200); assert.deepEqual(d.map(a=>a.name),[...d.map(a=>a.name)].sort((a,b)=>a.localeCompare(b))); const duplicate=await request("/authors",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name:unique.toUpperCase()})}); assert.equal(duplicate.status,409); assert.equal(typeof (await json(duplicate)).error,"string"); });
 test("author CRUD creates, reads, updates and deletes an unused author", async () => { const created=await request("/authors",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name:`${unique} temporary`,born:1990,ignored:"strict mode"})}); assert.equal(created.status,201); const a=await json(created); temporaryAuthorId=a.id; assert.equal("ignored" in a,false); assert.equal(created.headers.get("location"),`/api/authors/${a.id}`); assert.equal((await request(`/authors/${a.id}`)).status,200); const updated=await request(`/authors/${a.id}`,{method:"PUT",headers:{"content-type":"application/json"},body:JSON.stringify({name:`${unique} changed`,born:1991})}); assert.equal(updated.status,200); assert.equal((await json(updated)).name,`${unique} changed`); const deleted=await request(`/authors/${a.id}`,{method:"DELETE"}); assert.equal(deleted.status,204); temporaryAuthorId=null; });
