@@ -40,6 +40,28 @@ test("POST books distinguishes a valid but nonexistent author", async () => { co
 test("unknown resource fields are ignored by Mongoose strict mode", async () => { const r=await request("/books",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({title:`${unique} strict`,author:authorId,year:2020,mystery:"ignored"})}); assert.equal(r.status,201); const d=await json(r); assert.equal("mystery" in d,false); const deleted=await request(`/books/${d.id}`,{method:"DELETE"}); assert.equal(deleted.status,204); });
 test("PATCH books updates partial fields", async () => { const r=await request(`/books/${bookId}`,{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({read:true,rating:4})}); assert.equal(r.status,200); const d=await json(r); assert.equal(d.read,true); assert.equal(d.rating,4); });
 test("all required book query parameters are accepted including author", async () => { const r=await request(`/books?genre=fiction&read=true&author=${authorId}&tag=testing&q=${encodeURIComponent(unique)}&sort=rating&order=desc&limit=2&page=1`); const d=await json(r); assert.equal(r.status,200); assert.equal(d.length,1); assert.equal(d[0].id,bookId); });
+test("GET books sorts multiple matching titles in both directions", async () => {
+  const prefix = `${unique} sorting`;
+  const titles = [`${prefix} A`, `${prefix} M`, `${prefix} Z`];
+  const ids = [];
+  try {
+    for (const title of titles) {
+      const response = await request("/books", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title, author: authorId, year: 2020, genre: "fiction" }) });
+      const location = response.headers.get("location");
+      if (location) ids.push(location.split("/").pop());
+      assert.equal(response.status, 201);
+    }
+    const query = `/books?q=${encodeURIComponent(prefix)}&sort=title&limit=10`;
+    const ascending = await request(`${query}&order=asc`);
+    const descending = await request(`${query}&order=desc`);
+    assert.equal(ascending.status, 200);
+    assert.equal(descending.status, 200);
+    assert.deepEqual((await json(ascending)).map(book => book.title), titles);
+    assert.deepEqual((await json(descending)).map(book => book.title), [...titles].reverse());
+  } finally {
+    if (ids.length) await Book.deleteMany({ _id: { $in: ids } });
+  }
+});
 test("PATCH books rejects rating on unread book", async () => { const r=await request(`/books/${bookId}`,{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({read:false,rating:4})}); assert.equal(r.status,400); });
 test("PATCH rejects an invalid combined persisted state", async () => { const r=await request(`/books/${bookId}`,{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({read:false})}); assert.equal(r.status,400); });
 test("PUT books replaces record", async () => { const r=await request(`/books/${bookId}`,{method:"PUT",headers:{"content-type":"application/json"},body:JSON.stringify({title:unique,author:authorId,year:2021,genre:"science",read:false,rating:null,tags:["testing"]})}); assert.equal(r.status,200); assert.equal((await json(r)).year,2021); });
