@@ -85,6 +85,37 @@ test("GET books uses a stable ID tie-breaker across pages with equal sort values
     await Book.deleteMany({ _id: { $in: ids } });
   }
 });
+test("GET books paginates matching results and preserves the total count", async () => {
+  const prefix = `${unique} pagination`;
+  const titles = [`${prefix} A`, `${prefix} B`, `${prefix} C`];
+  const ids = [];
+  try {
+    for (const title of titles) {
+      const response = await request("/books", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title, author: authorId, year: 2020, genre: "fiction" }) });
+      const location = response.headers.get("location");
+      if (location) ids.push(location.split("/").pop());
+      assert.equal(response.status, 201);
+    }
+    const query = `/books?q=${encodeURIComponent(prefix)}&sort=title&order=asc&limit=2`;
+    const firstPage = await request(`${query}&page=1`);
+    const secondPage = await request(`${query}&page=2`);
+    const outOfRangePage = await request(`${query}&page=3`);
+    assert.equal(firstPage.status, 200);
+    assert.equal(secondPage.status, 200);
+    assert.equal(outOfRangePage.status, 200);
+    assert.equal(firstPage.headers.get("x-total-count"), "3");
+    assert.equal(secondPage.headers.get("x-total-count"), "3");
+    assert.equal(outOfRangePage.headers.get("x-total-count"), "3");
+    const first = await json(firstPage);
+    const second = await json(secondPage);
+    assert.deepEqual(first.map(book => book.title), titles.slice(0, 2));
+    assert.deepEqual(second.map(book => book.title), titles.slice(2));
+    assert.equal((await json(outOfRangePage)).length, 0);
+    assert.equal(new Set([...first, ...second].map(book => book.id)).size, 3);
+  } finally {
+    if (ids.length) await Book.deleteMany({ _id: { $in: ids } });
+  }
+});
 test("PATCH books rejects rating on unread book", async () => { const r=await request(`/books/${bookId}`,{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({read:false,rating:4})}); assert.equal(r.status,400); });
 test("PATCH rejects an invalid combined persisted state", async () => { const r=await request(`/books/${bookId}`,{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({read:false})}); assert.equal(r.status,400); });
 test("PUT books replaces record", async () => { const r=await request(`/books/${bookId}`,{method:"PUT",headers:{"content-type":"application/json"},body:JSON.stringify({title:unique,author:authorId,year:2021,genre:"science",read:false,rating:null,tags:["testing"]})}); assert.equal(r.status,200); assert.equal((await json(r)).year,2021); });
