@@ -62,7 +62,7 @@ app.get("/api/books", async (req, res, next) => {
     const totalBooks = await Book.countDocuments(filter);
     let books;
     books = await Book.find(filter).populate("author", "name born")
-      .sort({ [sort]: order === "asc" ? 1 : -1 })
+      .sort({ [sort]: order === "asc" ? 1 : -1, _id: 1 })
       .skip((pageNumber - 1) * limitNumber).limit(limitNumber);
     res.set("X-Total-Count", String(totalBooks));
     res.json(books);

@@ -62,6 +62,29 @@ test("GET books sorts multiple matching titles in both directions", async () => 
     if (ids.length) await Book.deleteMany({ _id: { $in: ids } });
   }
 });
+test("GET books uses a stable ID tie-breaker across pages with equal sort values", async () => {
+  const prefix = `${unique} stable page`;
+  const lowId = new mongoose.Types.ObjectId();
+  const highId = new mongoose.Types.ObjectId();
+  const ids = [lowId, highId];
+  try {
+    await Book.create([
+      { _id: highId, title: `${prefix} B`, author: authorId, year: 2020, genre: "fiction" },
+      { _id: lowId, title: `${prefix} A`, author: authorId, year: 2020, genre: "fiction" }
+    ]);
+    const query = `/books?q=${encodeURIComponent(prefix)}&sort=year&order=asc&limit=1`;
+    const firstPage = await request(`${query}&page=1`);
+    const secondPage = await request(`${query}&page=2`);
+    assert.equal(firstPage.status, 200);
+    assert.equal(secondPage.status, 200);
+    assert.equal(firstPage.headers.get("x-total-count"), "2");
+    assert.equal(secondPage.headers.get("x-total-count"), "2");
+    assert.equal((await json(firstPage))[0].id, lowId.toHexString());
+    assert.equal((await json(secondPage))[0].id, highId.toHexString());
+  } finally {
+    await Book.deleteMany({ _id: { $in: ids } });
+  }
+});
 test("PATCH books rejects rating on unread book", async () => { const r=await request(`/books/${bookId}`,{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({read:false,rating:4})}); assert.equal(r.status,400); });
 test("PATCH rejects an invalid combined persisted state", async () => { const r=await request(`/books/${bookId}`,{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({read:false})}); assert.equal(r.status,400); });
 test("PUT books replaces record", async () => { const r=await request(`/books/${bookId}`,{method:"PUT",headers:{"content-type":"application/json"},body:JSON.stringify({title:unique,author:authorId,year:2021,genre:"science",read:false,rating:null,tags:["testing"]})}); assert.equal(r.status,200); assert.equal((await json(r)).year,2021); });
