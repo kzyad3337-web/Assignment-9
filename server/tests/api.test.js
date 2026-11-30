@@ -36,6 +36,12 @@ test("GET book distinguishes invalid and valid-but-missing IDs", async () => { c
 test("GET books escapes search text as a literal title substring", async () => { const r=await request("/books?q=."); assert.equal(r.status,200); assert.deepEqual(await json(r),[]); });
 test("X-Total-Count is exposed to the single allowed browser origin", async () => { const r=await fetch(`${base}/books`,{headers:{Origin:"http://localhost:5173"}}); assert.equal(r.headers.get("access-control-allow-origin"),"http://localhost:5173"); assert.match(r.headers.get("access-control-expose-headers"),/X-Total-Count/i); });
 test("POST books rejects missing required fields", async () => { const r=await request("/books",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({title:"Missing fields"})}); assert.equal(r.status,400); });
+test("malformed JSON returns a 400 JSON error response", async () => {
+  const response = await request("/books", { method: "POST", headers: { "content-type": "application/json" }, body: '{"title":' });
+  assert.equal(response.status, 400);
+  assert.match(response.headers.get("content-type"), /application\/json/i);
+  assert.deepEqual(await json(response), { error: "Invalid JSON format" });
+});
 test("POST books distinguishes a valid but nonexistent author", async () => { const r=await request("/books",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({title:`${unique} no author`,author:new mongoose.Types.ObjectId(),year:2020})}); assert.equal(r.status,404); assert.deepEqual(await json(r),{error:"Author not found"}); });
 test("unknown resource fields are ignored by Mongoose strict mode", async () => { const r=await request("/books",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({title:`${unique} strict`,author:authorId,year:2020,mystery:"ignored"})}); assert.equal(r.status,201); const d=await json(r); assert.equal("mystery" in d,false); const deleted=await request(`/books/${d.id}`,{method:"DELETE"}); assert.equal(deleted.status,204); });
 test("PATCH books updates partial fields", async () => { const r=await request(`/books/${bookId}`,{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({read:true,rating:4})}); assert.equal(r.status,200); const d=await json(r); assert.equal(d.read,true); assert.equal(d.rating,4); });
