@@ -3,7 +3,8 @@ import cors from "cors";
 import mongoose from "mongoose";
 import { pathToFileURL } from "node:url";
 import { connectDB } from "./config/database.js";
-import { hashPassword, validatePassword } from "./config/password.js";
+import { getDummyPasswordHash, hashPassword, validatePassword, verifyPassword } from "./config/password.js";
+import { signToken, verifyToken } from "./config/jwt.js";
 import authorsRouter from "./routes/authors.js";
 import Author from "./models/Author.js";
 import Book from "./models/Book.js";
@@ -46,12 +47,76 @@ app.post("/api/auth/register", async (req, res, next) => {
   }
 });
 
+app.post("/api/auth/login", async (req, res, next) => {
+  try {
+    if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+      return res.status(400).json({ error: "Request body must be a JSON object." });
+    }
+
+    const { email, password } = req.body;
+    if (typeof email !== "string" || typeof password !== "string") {
+      return res.status(400).json({ error: "Email and password must be strings." });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const user = await User.findOne({ email: normalizedEmail }).select("+passwordHash");
+    if (!user) {
+      await verifyPassword(password, await getDummyPasswordHash());
+      return sendLoginUnauthorized(res);
+    }
+
+    if (!await verifyPassword(password, user.passwordHash)) {
+      return sendLoginUnauthorized(res);
+    }
+
+    const token = signToken(user);
+    const safeUser = user.toJSON();
+    res.json({ token, user: safeUser });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get("/api/me", async (req, res, next) => {
+  const match = /^Bearer\s+(.+)$/i.exec(req.get("Authorization") || "");
+  if (!match) return sendAuthenticationRequired(res);
+
+  let claims;
+  try {
+    claims = verifyToken(match[1]);
+  } catch (error) {
+    if (["JsonWebTokenError", "TokenExpiredError", "NotBeforeError"].includes(error.name)) {
+      return sendAuthenticationRequired(res);
+    }
+    return next(error);
+  }
+
+  if (!claims || typeof claims !== "object" || typeof claims.sub !== "string" || !["user", "admin"].includes(claims.role)) {
+    return sendAuthenticationRequired(res);
+  }
+
+  try {
+    const user = await User.findById(claims.sub);
+    if (!user) return sendAuthenticationRequired(res);
+    res.json(user);
+  } catch (error) {
+    if (error.name === "CastError") return sendAuthenticationRequired(res);
+    next(error);
+  }
+});
+
 app.use("/api/authors", authorsRouter);
 app.get("/", (req, res) => res.json({ message: "Reading List API is running" }));
 
 function validId(id) { return mongoose.isObjectIdOrHexString(id); }
 function invalidId(res, type = "book") { return res.status(400).json({ error: `Invalid ${type} ID` }); }
 function validationError(res, errors) { return res.status(400).json({ error: "Validation failed", details: errors }); }
+function sendAuthenticationRequired(res) {
+  return res.set("WWW-Authenticate", "Bearer").status(401).json({ error: "Authentication required" });
+}
+function sendLoginUnauthorized(res) {
+  return res.set("WWW-Authenticate", "Bearer").status(401).json({ error: "Invalid email or password" });
+}
 function escapedRegex(value) { return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
 function validatePayloadShape(body, allowedFields, partial = false) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { valid: false, errors: ["Request body must be a JSON object."] };
@@ -200,6 +265,7 @@ app.use((err, req, res, next) => {
 });
 
 async function startServer() {
+  await getDummyPasswordHash();
   await connectDB();
   await Promise.all([Author.init(), Book.init(), User.init()]);
   app.listen(PORT, () => console.log(`Server is running on http://localhost:${PORT}`));

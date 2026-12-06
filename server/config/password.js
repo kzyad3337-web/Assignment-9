@@ -1,6 +1,8 @@
 import bcrypt from "bcrypt";
+import { randomBytes } from "node:crypto";
 
 export const PASSWORD_HASH_COST = 12;
+let dummyPasswordHashPromise;
 
 export function validatePassword(password) {
   if (typeof password !== "string") {
@@ -22,9 +24,17 @@ export async function hashPassword(password) {
 }
 
 export async function verifyPassword(password, passwordHash) {
-  if (typeof password !== "string" || Buffer.byteLength(password, "utf8") > 72) {
-    return false;
+  if (typeof password !== "string") return false;
+
+  const matches = await bcrypt.compare(password, passwordHash);
+  return Buffer.byteLength(password, "utf8") <= 72 && matches;
+}
+
+export function getDummyPasswordHash() {
+  if (!dummyPasswordHashPromise) {
+    const randomPassword = randomBytes(32).toString("hex");
+    dummyPasswordHashPromise = bcrypt.hash(randomPassword, PASSWORD_HASH_COST);
   }
 
-  return bcrypt.compare(password, passwordHash);
+  return dummyPasswordHashPromise;
 }
