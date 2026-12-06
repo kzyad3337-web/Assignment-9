@@ -3,9 +3,11 @@ import cors from "cors";
 import mongoose from "mongoose";
 import { pathToFileURL } from "node:url";
 import { connectDB } from "./config/database.js";
+import { hashPassword, validatePassword } from "./config/password.js";
 import authorsRouter from "./routes/authors.js";
 import Author from "./models/Author.js";
 import Book from "./models/Book.js";
+import User from "./models/User.js";
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -14,6 +16,36 @@ const bookFields = ["title", "author", "year", "genre", "read", "rating", "tags"
 
 app.use(cors({ origin: process.env.CLIENT_ORIGIN || "http://localhost:5173", exposedHeaders: ["X-Total-Count"] }));
 app.use(express.json());
+
+app.post("/api/auth/register", async (req, res, next) => {
+  try {
+    if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+      return res.status(400).json({ error: "Request body must be a JSON object." });
+    }
+
+    const { email, password } = req.body;
+    if (typeof email !== "string" || typeof password !== "string") {
+      return res.status(400).json({ error: "Email and password must be strings." });
+    }
+
+    try {
+      validatePassword(password);
+    } catch (error) {
+      return res.status(400).json({ error: error.message });
+    }
+
+    const user = new User({ email, passwordHash: "pending-hash" });
+    const errors = await documentValidationErrors(user);
+    if (errors.length) return validationError(res, errors);
+
+    user.passwordHash = await hashPassword(password);
+    await user.save();
+    res.status(201).json(user);
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.use("/api/authors", authorsRouter);
 app.get("/", (req, res) => res.json({ message: "Reading List API is running" }));
 
@@ -169,7 +201,7 @@ app.use((err, req, res, next) => {
 
 async function startServer() {
   await connectDB();
-  await Promise.all([Author.init(), Book.init()]);
+  await Promise.all([Author.init(), Book.init(), User.init()]);
   app.listen(PORT, () => console.log(`Server is running on http://localhost:${PORT}`));
 }
 
