@@ -4,8 +4,8 @@ import mongoose from "mongoose";
 import { pathToFileURL } from "node:url";
 import { connectDB } from "./config/database.js";
 import { getDummyPasswordHash, hashPassword, validatePassword, verifyPassword } from "./config/password.js";
-import { signToken, verifyToken } from "./config/jwt.js";
-import { requestLogger, validateId } from "./middleware/auth.js";
+import { signToken } from "./config/jwt.js";
+import { requestLogger, requireAuth, validateId } from "./middleware/auth.js";
 import authorsRouter from "./routes/authors.js";
 import Author from "./models/Author.js";
 import Book from "./models/Book.js";
@@ -79,33 +79,7 @@ app.post("/api/auth/login", async (req, res, next) => {
   }
 });
 
-app.get("/api/me", async (req, res, next) => {
-  const match = /^Bearer\s+(.+)$/i.exec(req.get("Authorization") || "");
-  if (!match) return sendAuthenticationRequired(res);
-
-  let claims;
-  try {
-    claims = verifyToken(match[1]);
-  } catch (error) {
-    if (["JsonWebTokenError", "TokenExpiredError", "NotBeforeError"].includes(error.name)) {
-      return sendAuthenticationRequired(res);
-    }
-    return next(error);
-  }
-
-  if (!claims || typeof claims !== "object" || typeof claims.sub !== "string" || !["user", "admin"].includes(claims.role)) {
-    return sendAuthenticationRequired(res);
-  }
-
-  try {
-    const user = await User.findById(claims.sub);
-    if (!user) return sendAuthenticationRequired(res);
-    res.json(user);
-  } catch (error) {
-    if (error.name === "CastError") return sendAuthenticationRequired(res);
-    next(error);
-  }
-});
+app.get("/api/me", requireAuth, (req, res) => res.json(req.user));
 
 app.use("/api/authors", authorsRouter);
 app.get("/", (req, res) => res.json({ message: "Reading List API is running" }));
@@ -113,9 +87,6 @@ app.get("/", (req, res) => res.json({ message: "Reading List API is running" }))
 function validId(id) { return mongoose.isObjectIdOrHexString(id); }
 function invalidId(res, type = "book") { return res.status(400).json({ error: `Invalid ${type} ID` }); }
 function validationError(res, errors) { return res.status(400).json({ error: "Validation failed", details: errors }); }
-function sendAuthenticationRequired(res) {
-  return res.set("WWW-Authenticate", "Bearer").status(401).json({ error: "Authentication required" });
-}
 function sendLoginUnauthorized(res) {
   return res.set("WWW-Authenticate", "Bearer").status(401).json({ error: "Invalid email or password" });
 }

@@ -1,4 +1,10 @@
 import mongoose from "mongoose";
+import { verifyToken } from "../config/jwt.js";
+import User from "../models/User.js";
+
+function sendAuthenticationRequired(res) {
+  return res.set("WWW-Authenticate", "Bearer").status(401).json({ error: "Authentication required" });
+}
 
 export function requestLogger(req, res, next) {
   const startedAt = process.hrtime.bigint();
@@ -19,5 +25,45 @@ export function validateId(resource = "resource") {
     }
 
     next();
+  };
+}
+
+export async function requireAuth(req, res, next) {
+  const match = /^Bearer\s+(.+)$/i.exec(req.get("Authorization") || "");
+  if (!match) return sendAuthenticationRequired(res);
+
+  let claims;
+  try {
+    claims = verifyToken(match[1]);
+  } catch (error) {
+    if (["JsonWebTokenError", "TokenExpiredError", "NotBeforeError"].includes(error.name)) {
+      return sendAuthenticationRequired(res);
+    }
+    return next(error);
+  }
+
+  if (!claims || typeof claims !== "object" || typeof claims.sub !== "string") {
+    return sendAuthenticationRequired(res);
+  }
+
+  try {
+    const user = await User.findById(claims.sub);
+    if (!user) return sendAuthenticationRequired(res);
+    req.user = user;
+    return next();
+  } catch (error) {
+    if (error.name === "CastError") return sendAuthenticationRequired(res);
+    return next(error);
+  }
+}
+
+export function requireRole(...roles) {
+  return (req, res, next) => {
+    if (!req.user) return sendAuthenticationRequired(res);
+    if (!roles.includes(req.user.role)) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
+
+    return next();
   };
 }
