@@ -1,6 +1,6 @@
 
 import express from "express";
-import mongoose from "mongoose";
+import { validateId } from "../middleware/auth.js";
 import Author from "../models/Author.js";
 import Book from "../models/Book.js";
 
@@ -34,12 +34,8 @@ router.get("/", async (req, res, next) => {
 });
 
 // GET author by ID
-router.get("/:id", async (req, res, next) => {
+router.get("/:id", validateId("author"), async (req, res, next) => {
   try {
-    if (!mongoose.isObjectIdOrHexString(req.params.id)) {
-      return res.status(400).json({ error: "Invalid author ID" });
-    }
-
     const author = await Author.findById(req.params.id);
 
     if (!author) {
@@ -68,12 +64,8 @@ router.post("/", async (req, res, next) => {
 });
 
 // PUT author
-router.put("/:id", async (req, res, next) => {
+router.put("/:id", validateId("author"), async (req, res, next) => {
   try {
-    if (!mongoose.isObjectIdOrHexString(req.params.id)) {
-      return res.status(400).json({ error: "Invalid author ID" });
-    }
-
     const author = await Author.findById(req.params.id);
     if (!author) {
       return res.status(404).json({ error: "Author not found" });
@@ -91,12 +83,8 @@ router.put("/:id", async (req, res, next) => {
 });
 
 // DELETE author
-router.delete("/:id", async (req, res, next) => {
+router.delete("/:id", validateId("author"), async (req, res, next) => {
   try {
-    if (!mongoose.isObjectIdOrHexString(req.params.id)) {
-      return res.status(400).json({ error: "Invalid author ID" });
-    }
-
     const author = await Author.findById(req.params.id);
 
     if (!author) {

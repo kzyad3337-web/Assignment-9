@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { connectDB } from "./config/database.js";
 import { getDummyPasswordHash, hashPassword, validatePassword, verifyPassword } from "./config/password.js";
 import { signToken, verifyToken } from "./config/jwt.js";
+import { requestLogger, validateId } from "./middleware/auth.js";
 import authorsRouter from "./routes/authors.js";
 import Author from "./models/Author.js";
 import Book from "./models/Book.js";
@@ -15,6 +16,7 @@ const PORT = process.env.PORT || 3000;
 const genres = ["fiction", "non-fiction", "science", "history", "fantasy", "other"];
 const bookFields = ["title", "author", "year", "genre", "read", "rating", "tags"];
 
+app.use(requestLogger);
 app.use(cors({ origin: process.env.CLIENT_ORIGIN || "http://localhost:5173", exposedHeaders: ["X-Total-Count"] }));
 app.use(express.json());
 
@@ -166,9 +168,8 @@ app.get("/api/books", async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-app.get("/api/books/:id", async (req, res, next) => {
+app.get("/api/books/:id", validateId("book"), async (req, res, next) => {
   try {
-    if (!validId(req.params.id)) return invalidId(res);
     const book = await Book.findById(req.params.id).populate("author", "name born");
     if (!book) return res.status(404).json({ error: "Book not found" });
     res.json(book);
@@ -188,9 +189,8 @@ app.post("/api/books", async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-app.put("/api/books/:id", async (req, res, next) => {
+app.put("/api/books/:id", validateId("book"), async (req, res, next) => {
   try {
-    if (!validId(req.params.id)) return invalidId(res);
     const book = await Book.findById(req.params.id);
     if (!book) return res.status(404).json({ error: "Book not found" });
     const result = validatePayloadShape(req.body, bookFields);
@@ -213,9 +213,8 @@ app.put("/api/books/:id", async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-app.patch("/api/books/:id", async (req, res, next) => {
+app.patch("/api/books/:id", validateId("book"), async (req, res, next) => {
   try {
-    if (!validId(req.params.id)) return invalidId(res);
     const result = validatePayloadShape(req.body, bookFields, true);
     if (!result.valid) return validationError(res, result.errors);
     const current = await Book.findById(req.params.id);
@@ -231,9 +230,8 @@ app.patch("/api/books/:id", async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-app.delete("/api/books/:id", async (req, res, next) => {
+app.delete("/api/books/:id", validateId("book"), async (req, res, next) => {
   try {
-    if (!validId(req.params.id)) return invalidId(res);
     const book = await Book.findByIdAndDelete(req.params.id);
     if (!book) return res.status(404).json({ error: "Book not found" });
     res.status(204).end();
