@@ -56,18 +56,11 @@ export async function seed({
     ]);
 
     const seedPasswordHash = await hash(seedPassword);
-    const adminPasswordHash = await hash(adminPassword);
     const users = new Map();
     for (const user of seedUsers) {
       const savedUser = await UserModel.create({ ...user, passwordHash: seedPasswordHash });
       users.set(user.email, savedUser._id);
     }
-    await UserModel.create({
-      email: adminEmail.trim().toLowerCase(),
-      passwordHash: adminPasswordHash,
-      role: "admin"
-    });
-
     const authors = new Map();
     for (const author of seedAuthors) {
       const savedAuthor = await AuthorModel.create(author);
@@ -83,7 +76,7 @@ export async function seed({
     }
 
     console.log("Seed completed successfully");
-    console.log("Users: 2, Admins: 1, Authors:", seedAuthors.length, "Books:", seedBooks.length);
+    console.log("Users:", users.size, "Authors:", seedAuthors.length, "Books:", seedBooks.length);
   } finally {
     await disconnect();
   }

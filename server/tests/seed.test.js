@@ -25,7 +25,7 @@ test("seed validates demo and admin credentials before connecting", async () => 
   assert.equal(connected, false);
 });
 
-test("seed clears the three collections and recreates owner-scoped sample data with an admin", async () => {
+test("seed clears the three collections and recreates owner-scoped sample data", async () => {
   const { calls, UserModel, AuthorModel, BookModel } = createModels();
   let connected = false, disconnected = false;
   const hashes = [];
@@ -56,10 +56,9 @@ test("seed clears the three collections and recreates owner-scoped sample data w
     { model: "authors", filter: {} },
     { model: "users", filter: {} }
   ]);
-  assert.deepEqual(hashes, ["valid-demo-password", "valid-admin-password"]);
-  assert.equal(calls.users.length, 3);
-  assert.equal(calls.users.filter(user => user.role === "admin").length, 1);
-  assert.equal(calls.users.find(user => user.role === "admin").email, "admin@example.test");
+  assert.deepEqual(hashes, ["valid-demo-password"]);
+  assert.equal(calls.users.length, 2);
+  assert.equal(calls.users.filter(user => user.role === "admin").length, 0);
   assert.ok(calls.users.every(user => typeof user.passwordHash === "string" && !("password" in user)));
   assert.equal(calls.authors.length, 4);
   assert.equal(calls.books.length, 8);
