@@ -9,13 +9,15 @@ import { hashPassword } from "../config/password.js";
 import { signToken } from "../config/jwt.js";
 import { connectDB } from "../config/database.js";
 
-let server, base, authorId, bookId, temporaryAuthorId, testUserId, authToken;
+let server, base, authorId, bookId, temporaryAuthorId, testUserId, adminUserId, authToken, adminToken;
 let originalJwtSecret;
 const unique = `API Test ${Date.now()}`;
 async function request(path, options = {}) {
-  const headers = new Headers(options.headers || {});
-  if (authToken && !headers.has("Authorization")) headers.set("Authorization", `Bearer ${authToken}`);
-  return fetch(`${base}${path}`, { ...options, headers });
+  const { token, ...fetchOptions } = options;
+  const headers = new Headers(fetchOptions.headers || {});
+  const selectedToken = token === "admin" ? adminToken : token === null ? null : authToken;
+  if (selectedToken && !headers.has("Authorization")) headers.set("Authorization", `Bearer ${selectedToken}`);
+  return fetch(`${base}${path}`, { ...fetchOptions, headers });
 }
 async function json(response) { return response.json(); }
 before(async () => {
@@ -30,12 +32,16 @@ before(async () => {
   const user = await User.create({ email: `api-test-${Date.now()}@example.test`, passwordHash: await hashPassword("api-test-password") });
   testUserId = user.id;
   authToken = signToken(user);
+  const admin = await User.create({ email: `api-admin-${Date.now()}@example.test`, passwordHash: await hashPassword("api-test-password"), role: "admin" });
+  adminUserId = admin.id;
+  adminToken = signToken(admin);
   const baseline = await Book.create({ title: `${unique} baseline`, author: author._id, owner: user._id, year: 2019, genre: "fiction", read: true, rating: 4, tags: ["baseline"] });
   assert.ok(baseline.id);
 });
 after(async () => {
   if (testUserId) await Book.deleteMany({ owner: testUserId });
   if (testUserId) await User.findByIdAndDelete(testUserId);
+  if (adminUserId) await User.findByIdAndDelete(adminUserId);
   if (authorId) await Author.findByIdAndDelete(authorId);
   if (temporaryAuthorId) await Author.findByIdAndDelete(temporaryAuthorId);
   await new Promise(resolve => server?.close(resolve));
@@ -149,7 +155,7 @@ test("PUT replacement applies schema defaults to omitted optional fields", async
 test("book schema rejects decimal years and ratings and more than five tags", async () => { const r=await request("/books",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({title:`${unique} invalid`,author:authorId,year:2021.5,read:true,rating:2.5,tags:["a","b","c","d","e","f"]})}); const d=await json(r); assert.equal(r.status,400); assert.equal(d.error,"Validation failed"); assert.ok(d.details.length>=3); });
 test("GET tags aggregates tag counts for the signed-in user", async () => { const r=await request("/tags"); const d=await json(r); assert.equal(r.status,200); assert.ok(d.some(t=>t.name==="baseline")); });
 test("GET stats returns the signed-in user's documented collection shape", async () => { const r=await request("/stats"); const d=await json(r); const owner={owner:new mongoose.Types.ObjectId(testUserId)}; const total=await Book.countDocuments(owner); const read=await Book.countDocuments({...owner,read:true}); const rated=await Book.aggregate([{$match:{...owner,rating:{$type:"number"}}},{$group:{_id:null,average:{$avg:"$rating"}}}]); const genres=await Book.aggregate([{$match:owner},{$group:{_id:"$genre",count:{$sum:1}}}]); assert.equal(r.status,200); assert.deepEqual(d,{total,read,unread:total-read,averageRating:rated[0]?Number(rated[0].average.toFixed(2)):null,byGenre:Object.fromEntries(genres.map(item=>[item._id,item.count]))}); });
-test("author deletion is blocked while books exist", async () => { const r=await request(`/authors/${authorId}`,{method:"DELETE"}); assert.equal(r.status,409); });
+test("author deletion is blocked while books exist", async () => { const r=await request(`/authors/${authorId}`,{method:"DELETE",token:"admin"}); assert.equal(r.status,409); });
 test("author endpoints validate IDs", async () => { const r=await request("/authors/not-an-id"); assert.equal(r.status,400); });
 test("POST authors returns validation details for an empty name and invalid birth year", async () => {
   const response = await request("/authors", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "   ", born: 2020.5 }) });
@@ -161,7 +167,7 @@ test("POST authors returns validation details for an empty name and invalid birt
   assert.ok(data.details.some(detail => /Birth year must be an integer/i.test(detail)));
 });
 test("PUT authors returns validation details and does not persist invalid data", async () => {
-  const response = await request(`/authors/${authorId}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "   ", born: 2020.5 }) });
+  const response = await request(`/authors/${authorId}`, { method: "PATCH", token: "admin", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "   ", born: 2020.5 }) });
   const data = await json(response);
   assert.equal(response.status, 400);
   assert.equal(data.error, "Validation failed");
@@ -174,7 +180,7 @@ test("PUT authors returns validation details and does not persist invalid data",
 });
 test("author lookup distinguishes a valid but missing ID", async () => { const r=await request(`/authors/${new mongoose.Types.ObjectId()}`); assert.equal(r.status,404); assert.deepEqual(await json(r),{error:"Author not found"}); });
 test("authors are sorted by name and duplicate names return 409", async () => { const r=await request("/authors"); const d=await json(r); assert.equal(r.status,200); assert.deepEqual(d.map(a=>a.name),[...d.map(a=>a.name)].sort((a,b)=>a.localeCompare(b))); const duplicate=await request("/authors",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name:unique.toUpperCase()})}); assert.equal(duplicate.status,409); assert.equal(typeof (await json(duplicate)).error,"string"); });
-test("author CRUD creates, reads, updates and deletes an unused author", async () => { const created=await request("/authors",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name:`${unique} temporary`,born:1990,ignored:"strict mode"})}); assert.equal(created.status,201); const a=await json(created); temporaryAuthorId=a.id; assert.equal("ignored" in a,false); assert.equal(created.headers.get("location"),`/api/authors/${a.id}`); assert.equal((await request(`/authors/${a.id}`)).status,200); const updated=await request(`/authors/${a.id}`,{method:"PUT",headers:{"content-type":"application/json"},body:JSON.stringify({name:`${unique} changed`,born:1991})}); assert.equal(updated.status,200); assert.equal((await json(updated)).name,`${unique} changed`); const deleted=await request(`/authors/${a.id}`,{method:"DELETE"}); assert.equal(deleted.status,204); temporaryAuthorId=null; });
+test("author CRUD creates, reads, updates and deletes an unused author", async () => { const created=await request("/authors",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name:`${unique} temporary`,born:1990,ignored:"strict mode"})}); assert.equal(created.status,201); const a=await json(created); temporaryAuthorId=a.id; assert.equal("ignored" in a,false); assert.equal(created.headers.get("location"),`/api/authors/${a.id}`); assert.equal((await request(`/authors/${a.id}`)).status,200); const updated=await request(`/authors/${a.id}`,{method:"PATCH",token:"admin",headers:{"content-type":"application/json"},body:JSON.stringify({name:`${unique} changed`,born:1991})}); assert.equal(updated.status,200); assert.equal((await json(updated)).name,`${unique} changed`); const deleted=await request(`/authors/${a.id}`,{method:"DELETE",token:"admin"}); assert.equal(deleted.status,204); temporaryAuthorId=null; });
 test("unknown API routes use the documented 404 JSON error", async () => { const r=await request("/does-not-exist"); assert.equal(r.status,404); assert.deepEqual(await json(r),{error:"Not found"}); });
 test("DELETE book removes MongoDB record", async () => { const r=await request(`/books/${bookId}`,{method:"DELETE"}); assert.equal(r.status,204); bookId=null; });
-test("author can be deleted after its books are removed", async () => { await Book.deleteMany({ owner: testUserId }); const r=await request(`/authors/${authorId}`,{method:"DELETE"}); assert.equal(r.status,204); authorId=null; });
+test("author can be deleted after its books are removed", async () => { await Book.deleteMany({ owner: testUserId }); const r=await request(`/authors/${authorId}`,{method:"DELETE",token:"admin"}); assert.equal(r.status,204); authorId=null; });

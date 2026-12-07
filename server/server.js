@@ -5,8 +5,7 @@ import { pathToFileURL } from "node:url";
 import { connectDB } from "./config/database.js";
 import { getDummyPasswordHash, hashPassword, validatePassword, verifyPassword } from "./config/password.js";
 import { signToken } from "./config/jwt.js";
-import { requestLogger, requireAuth, validateId } from "./middleware/auth.js";
-import authorsRouter from "./routes/authors.js";
+import { requestLogger, requireAuth, requireRole, validateId } from "./middleware/auth.js";
 import Author from "./models/Author.js";
 import Book from "./models/Book.js";
 import User from "./models/User.js";
@@ -15,6 +14,7 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const genres = ["fiction", "non-fiction", "science", "history", "fantasy", "other"];
 const bookFields = ["title", "author", "year", "genre", "read", "rating", "tags"];
+const authorFields = ["name", "born"];
 
 app.use(requestLogger);
 app.use(cors({ origin: process.env.CLIENT_ORIGIN || "http://localhost:5173", exposedHeaders: ["X-Total-Count"] }));
@@ -81,7 +81,56 @@ app.post("/api/auth/login", async (req, res, next) => {
 
 app.get("/api/me", requireAuth, (req, res) => res.json(req.user));
 
-app.use("/api/authors", authorsRouter);
+app.get("/api/authors", requireAuth, async (req, res, next) => {
+  try {
+    res.json(await Author.find().sort({ name: 1 }));
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get("/api/authors/:id", requireAuth, validateId("author"), async (req, res, next) => {
+  try {
+    const author = await Author.findById(req.params.id);
+    if (!author) return res.status(404).json({ error: "Author not found" });
+    res.json(author);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/authors", requireAuth, async (req, res, next) => {
+  try {
+    const shape = validatePayloadShape(req.body, authorFields);
+    if (!shape.valid) return validationError(res, shape.errors);
+    const author = new Author(req.body);
+    const errors = await documentValidationErrors(author);
+    if (errors.length) return validationError(res, errors);
+    await author.save();
+    res.location(`/api/authors/${author.id}`).status(201).json(author);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.patch("/api/authors/:id", requireAuth, validateId("author"), requireRole("admin"), updateAuthor);
+app.put("/api/authors/:id", requireAuth, validateId("author"), requireRole("admin"), updateAuthor);
+
+app.delete("/api/authors/:id", requireAuth, validateId("author"), requireRole("admin"), async (req, res, next) => {
+  try {
+    const author = await Author.findById(req.params.id);
+    if (!author) return res.status(404).json({ error: "Author not found" });
+    if (await Book.exists({ author: author._id })) {
+      return res.status(409).json({ error: "Cannot delete an author who has books" });
+    }
+
+    await author.deleteOne();
+    res.status(204).end();
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.get("/", (req, res) => res.json({ message: "Reading List API is running" }));
 
 function validId(id) { return mongoose.isObjectIdOrHexString(id); }
@@ -103,6 +152,21 @@ async function documentValidationErrors(document) {
   catch (error) {
     if (error.name !== "ValidationError") throw error;
     return Object.values(error.errors).map(item => item.message);
+  }
+}
+async function updateAuthor(req, res, next) {
+  try {
+    const author = await Author.findById(req.params.id);
+    if (!author) return res.status(404).json({ error: "Author not found" });
+    const shape = validatePayloadShape(req.body, authorFields, true);
+    if (!shape.valid) return validationError(res, shape.errors);
+    author.set(req.body);
+    const errors = await documentValidationErrors(author);
+    if (errors.length) return validationError(res, errors);
+    await author.save();
+    res.json(author);
+  } catch (error) {
+    next(error);
   }
 }
 
