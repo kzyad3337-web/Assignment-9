@@ -4,7 +4,7 @@ import mongoose from "mongoose";
 import { pathToFileURL } from "node:url";
 import { connectDB } from "./config/database.js";
 import { getDummyPasswordHash, hashPassword, validatePassword, verifyPassword } from "./config/password.js";
-import { signToken } from "./config/jwt.js";
+import { getJwtConfig, signToken } from "./config/jwt.js";
 import { requestLogger, requireAuth, requireRole, validateId } from "./middleware/auth.js";
 import Author from "./models/Author.js";
 import Book from "./models/Book.js";
@@ -302,7 +302,12 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: "Internal server error" });
 });
 
+export function validateStartupConfig(env = process.env) {
+  return getJwtConfig(env);
+}
+
 async function startServer() {
+  validateStartupConfig();
   await getDummyPasswordHash();
   await connectDB();
   await Promise.all([Author.init(), Book.init(), User.init()]);
