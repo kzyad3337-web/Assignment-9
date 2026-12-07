@@ -1,6 +1,6 @@
-# Assignment 10 — Reading List
+# Assignment 11 — Reading List with Authentication
 
-A real-database reading list using React, Express 5, MongoDB, and Mongoose. Books and authors persist in MongoDB; books reference authors, while tags are stored with each book. The client uses the API modules in `client/src/api` for all network requests.
+A real-database reading list using React, Express 5, MongoDB, and Mongoose. Users register and log in with bcrypt-protected passwords and short-lived JWTs. Each book belongs to its authenticated owner; authors are shared resources with admin-only edits. The client uses the API modules in `client/src/api` for all network requests.
 
 ## 1. Setup
 
@@ -28,7 +28,9 @@ npm run seed
 npm start
 ```
 
-The API listens on `http://localhost:3000`. **The seed command clears the configured `books` and `authors` collections before inserting the sample data** (four authors and eight books). Run it only on an empty/demo database whose current contents can be replaced.
+Before running the seed, copy `server/.env.example` to `server/.env`, set the required values, and replace the JWT placeholder with a private random secret.
+
+The API listens on `http://localhost:3000`. `npm run seed` clears the configured `books`, `authors`, and `users` collections, creates two demo users, four authors, and eight owner-scoped books, then calls the admin provisioning script. It requires `SEED_PASSWORD`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` in `server/.env`. **This command deletes all documents from those three collections. Run it only when replacing the database contents is intended.** `npm run seed:admin` creates or replaces only the admin account and does not clear the other collections.
 
 In a second terminal:
 
@@ -48,8 +50,13 @@ Open the Vite URL, normally `http://localhost:5173`.
 | `PORT` | Server | `3000` | API listen port |
 | `CLIENT_ORIGIN` | Server | `http://localhost:5173` | The single browser origin allowed by CORS |
 | `VITE_API_URL` | Client | `http://localhost:3000/api` | API base URL used by the shared request helper |
+| `JWT_SECRET` | Server | — | Private random secret of at least 32 characters; required before startup |
+| `JWT_EXPIRES_IN` | Server | `1h` | JWT expiration duration accepted by `jsonwebtoken` |
+| `SEED_PASSWORD` | Seed | — | Password used for the two demo user accounts |
+| `ADMIN_EMAIL` | Seed | — | Email address for the admin account |
+| `ADMIN_PASSWORD` | Seed | — | Password for the admin account; use a strong, private value |
 
-The server scripts load `server/.env` with Node's `--env-file-if-exists` option. Copy `server/.env.example` to `server/.env` and edit the values for a local database; `.env` is ignored by Git. The checked-in example and `server/config/database.js` contain only the local, credential-free fallback URI. A hosted deployment can set `MONGODB_URI` in its process environment instead, without changing application code. Never commit a connection string containing credentials.
+The server's start, development, and test scripts use Node's `--env-file-if-exists=.env`; both seed scripts require the file with `--env-file=.env`. To generate a 32-byte random secret, run `node --input-type=module -e "import { randomBytes } from 'node:crypto'; console.log(randomBytes(32).toString('hex'))"` and place its output in the ignored `server/.env`. The checked-in example and `server/config/database.js` contain only the local, credential-free fallback URI. A hosted deployment can set `MONGODB_URI` in its process environment instead, without changing application code. Never commit a connection string or JWT secret containing credentials.
 
 To stop MongoDB while preserving its named volume, run `docker compose down`. `docker compose down -v` removes the named volume and its data; it is intentionally not used on the project database in this audit.
 
@@ -62,31 +69,66 @@ server/
   config/database.js       MongoDB connection from MONGODB_URI
   models/Author.js         Author schema and case-insensitive unique index
   models/Book.js           Book schema, validation, transform, unique index
+  models/User.js           User schema, password exclusion, role, unique email index
   models/transform.js      Shared id / _id / __v JSON conversion
-  routes/authors.js        Author CRUD and book-reference protection
-  server.js                Book, tag, and statistics API; startup and error handling
-  seed.js                  Repeatable sample-data loader (clears collections)
+  middleware/auth.js       JWT authentication, role and ID middleware
+  server.js                Authentication, author, owner-scoped book, tag, and stats routes
+  seed.js                  Demo data reset and loader (clears three collections)
+  seed-admin.js            Admin-only provisioning without clearing collections
   tests/api.test.js        MongoDB-backed API integration tests
+  tests/auth-routes.test.js Authentication route tests
+  tests/middleware.test.js Authentication and authorization middleware tests
+  tests/book-ownership.test.js Per-user book isolation tests
+  tests/seed.test.js       Mocked seed behavior tests (no database connection)
+  tests/seed-admin.test.js Mocked admin provisioning tests (no database connection)
 client/src/
   api/request.js           Shared fetch, JSON error, and response-header helper
   api/books.js             Book, tag, and statistics API methods
   api/authors.js           Author API methods
-  App.jsx                  Books, Authors, Tags, filters, and pagination UI
+  api/auth.js              Registration, login, and current-user API methods
+  AuthContext.jsx          Session lifecycle and authentication state
+  LoginPage.jsx            Login form
+  RegisterPage.jsx         Registration form
+  ProtectedRoute.jsx       Login gate for the reading list
+  App.jsx                  Authenticated Books, Authors, Tags, filters, and pagination UI
 ```
 
 The previous in-memory `booksStore.js` and standalone `validate.js` have been removed. Persistence and resource validation now live in Mongoose models and the API routes.
 
+### Middleware order
+
+The server registers middleware in this order:
+
+1. `requestLogger` attaches a finish listener first, so it records method, URL, status, and duration without inspecting request contents.
+2. `cors` runs before authentication, so browser `OPTIONS` preflight requests receive the allowed-origin and allowed-header response without a bearer token.
+3. `express.json()` parses request bodies before route handlers; its malformed-JSON errors continue to the JSON error handler.
+4. Public registration and login routes are registered before protected routes.
+5. `requireAuth` protects `/api/books` as a path prefix; `/api/me`, author routes, tags, and stats apply authentication explicitly. Author creation is available to authenticated users, while `requireRole("admin")` protects author edits and deletion.
+6. The `/api` JSON 404 fallback runs before the four-argument error handler, which formats parser, database, and unexpected errors as JSON.
+
 ## 3. Resources and validation
+
+User documents expose `id` in JSON and contain a normalized unique `email`, `passwordHash` (excluded from queries and JSON), `role` (`user` by default or `admin`), and timestamps. There is no stored plaintext password. Registration accepts only email and password, validates a password of 8–72 UTF-8 bytes, and hashes it with bcrypt cost 12. Duplicate email is reported as `409` from the unique index. Role fields supplied during registration are ignored.
 
 Author documents expose `id` in JSON and contain `name` (trimmed, 1–100 characters), optional `born` (integer from 1000 through the current year), and Mongoose-managed timestamps. Two authors cannot have the same name, ignoring case.
 
-Book documents expose `id` in JSON and contain `title` (trimmed, 1–100 characters), required `author` reference, required integer `year` (1000 through current year), `genre` (one of `fiction`, `non-fiction`, `science`, `history`, `fantasy`, `other`, default `other`), `read` (boolean, default `false`), `rating` (integer 1–5 or `null`, default `null`, only permitted when `read` is true), and up to five embedded tags (each trimmed, lower-case, and 1–20 characters). `createdAt` and `updatedAt` are maintained by Mongoose. Unknown body fields are ignored by Mongoose strict mode.
+Book documents expose `id` in JSON and contain a required `owner` reference set from the authenticated account, `title` (trimmed, 1–100 characters), required `author` reference, required integer `year` (1000 through current year), `genre` (one of `fiction`, `non-fiction`, `science`, `history`, `fantasy`, `other`, default `other`), `read` (boolean, default `false`), `rating` (integer 1–5 or `null`, default `null`, only permitted when `read` is true), and up to five embedded tags (each trimmed, lower-case, and 1–20 characters). `createdAt` and `updatedAt` are maintained by Mongoose. Unknown body fields are ignored by Mongoose strict mode.
 
-The database enforces a case-insensitive unique index on the `(title, author)` pair. Mongoose schema validators are the source of truth for field validation; book PUT replaces all fields and applies schema defaults to omitted optional fields, while PATCH merges the submitted fields with the stored document and validates the complete resulting document before saving.
+The database enforces a case-insensitive unique index on `(owner, title, author)`, so users may keep the same title and author independently. Mongoose schema validators are the source of truth for field validation; book PUT replaces all editable fields while preserving the owner, and PATCH merges the submitted fields with the stored document. Both paths validate the complete resulting document before saving.
 
 ## 4. API routes
 
 All endpoints are prefixed with `/api`. Every error response is JSON with an `error` string; field-validation failures also include `details`, an array of Mongoose field messages. Invalid ObjectId syntax returns `400`; a well-formed ID that has no matching resource returns `404`. Duplicate keys from MongoDB (error code `11000`) return `409`.
+
+### Authentication
+
+| Method and path | Access | Success | Errors and behavior |
+| --- | --- | --- | --- |
+| `POST /auth/register` | Public | `201`, safe user fields | `400` invalid fields/password; `409` duplicate email |
+| `POST /auth/login` | Public | `200`, `{ token, user }` | `400` missing/non-string fields; generic `401` for unknown email or wrong password, with `WWW-Authenticate: Bearer` |
+| `GET /me` | Bearer token | `200`, current safe user | Generic `401` for absent, invalid, expired, or no-longer-valid user token |
+
+JWTs use `HS256`, include only the user ID in `sub` and the role, and expire after `JWT_EXPIRES_IN` (default one hour). The server requires `JWT_SECRET` to be at least 32 characters before it listens.
 
 ### Authors
 
@@ -140,9 +182,13 @@ Unknown paths under `/api` return `404` with `{ "error": "Not found" }`.
 
 The React client has separate `books.js` and `authors.js` modules that use the shared `request.js` helper. It supports book and author forms, author filtering and populated author names, tag display and filtering, all query options, and pagination derived from `X-Total-Count`. It has loading, error, validation-detail, and empty states. Mutations await server success before updating or refreshing displayed data; form submit buttons and pending book actions are disabled while their requests are in progress. When deletion removes the last item on a page, the list moves back to the last available page.
 
+## 5.1 Assignment 11: accounts, roles, and ownership
+
+Register with `POST /api/auth/register` using `{ "email": "reader@example.test", "password": "a-strong-password" }`; the response contains the safe user fields and never the password hash. Log in with `POST /api/auth/login`; the response contains a bearer token and safe user information. Send that token in `Authorization: Bearer <token>` for protected endpoints. `GET /api/me` returns the authenticated account. The client provides `/register` and `/login`, stores the token and safe user session in browser local storage, restores the session through `/api/me`, and returns to `/login` after an expired session. Book reads and writes are scoped to the authenticated owner. Authenticated users may add authors; only admins see or can use author edit/delete actions. Registration always creates a regular user. The admin can be provisioned with `npm run seed:admin`, which requires `ADMIN_EMAIL` and `ADMIN_PASSWORD` and does not clear books, authors, or users.
+
 ## 6. Checks
 
-With MongoDB running, run:
+With MongoDB running, run the database-backed checks only when it is acceptable for the tests to create and remove their own uniquely named records:
 
 ```sh
 cd server && npm test
@@ -150,11 +196,11 @@ cd client && npm run lint
 cd client && npm run build
 ```
 
-The API tests create uniquely named records and clean up only those test records. They do not seed, clear, or delete the existing sample collection.
+The API tests create uniquely named records and clean up only those test records. They do not run the seed command or clear the sample collections. The seed-specific unit tests use mocked models and do not connect to MongoDB.
 
-## 7. Testing evidence (README)
+## 7. Assignment 10 historical testing evidence
 
-The following are complete stdout captures from 16 real curl.exe --include requests against the running API on 2026-11-29. Status lines, all response headers, and bodies are verbatim. The only deleted record was the temporary book created by this script; original author and book counts were verified unchanged.
+The following are complete stdout captures from 16 real `curl.exe --include` requests against the Assignment 10 API on 2026-11-29. They are retained as historical evidence; Assignment 11's authenticated API needs separate evidence because protected routes now require bearer tokens.
 
 ### 1. Filtered list: combined query parameters and total header
 
@@ -551,7 +597,7 @@ docker compose exec -T mongo mongosh reading-list --quiet --eval 'printjson(db.b
 
 The book stores the author's ObjectId, rather than a copied author name. The compound index is unique and uses collation strength 2, so MongoDB compares title/author values without case differences.
 
-## 8. README reasoning questions
+## 8. Assignment 10 reasoning questions (historical)
 
 Answer in your own words; each answer is 2–4 sentences. Where the prompt asks for an experiment, the observations below come from the running API or a disposable test record/project.
 
@@ -583,7 +629,7 @@ Answer in your own words; each answer is 2–4 sentences. Where the prompt asks 
 
    **Answer:** `server/config/database.js` reads `MONGODB_URI` and contains only the non-secret local fallback; `compose.yaml` configures MongoDB’s port and volume but has no credential string. `server/.env.example` is committed with local, credential-free values, while `server/.env` is ignored and no credentials are committed. The server npm scripts load that file using Node’s `--env-file-if-exists` option, and a hosted environment can set `MONGODB_URI` directly to connect the same code to a remote database.
 
-## Self-study (research required)
+## Assignment 10 self-study notes (historical)
 
 I read the official documentation for the following techniques and applied them in this project:
 
