@@ -23,7 +23,7 @@ export async function seedAdmin({
     const admin = await UserModel.findOneAndUpdate(
       { email: email.trim().toLowerCase() },
       { $set: { email: email.trim().toLowerCase(), passwordHash, role: "admin" } },
-      { upsert: true, new: true, runValidators: true, select: "email role" }
+      { upsert: true, returnDocument: "after", runValidators: true, select: "email role" }
     );
     console.log("Admin account provisioned:", admin.email);
   } finally {
