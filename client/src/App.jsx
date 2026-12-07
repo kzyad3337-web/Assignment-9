@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import useAuth from "./useAuth.js";
 import "./App.css";
 import {
   createBook,
@@ -33,6 +34,7 @@ function errorState(error) {
 }
 
 export default function App() {
+  const { user, logout } = useAuth();
   const [section, setSection] = useState("books");
   const [books, setBooks] = useState([]);
   const [authors, setAuthors] = useState([]);
@@ -225,6 +227,10 @@ export default function App() {
       <header>
         <h1>Reading List</h1>
         <p>Manage your personal book collection</p>
+        <div className="signed-in-user">
+          <span>{user.email} · {user.role}</span>
+          <button type="button" onClick={logout}>Log out</button>
+        </div>
       </header>
       <main>
         <nav className="section-nav" aria-label="Reading list sections">
@@ -359,8 +365,12 @@ export default function App() {
                     <h3>{author.name}</h3>
                     <p>Born: {author.born || "Unknown"}</p>
                     <div className="book-actions">
-                      <button type="button" onClick={() => { setEditingAuthorId(author.id); setAuthorForm({ name: author.name, born: author.born || "" }); }}>Edit</button>
-                      <button type="button" className="delete-button" onClick={() => removeAuthor(author)}>Delete</button>
+                      {user.role === "admin" && (
+                        <>
+                          <button type="button" onClick={() => { setEditingAuthorId(author.id); setAuthorForm({ name: author.name, born: author.born || "" }); }}>Edit</button>
+                          <button type="button" className="delete-button" onClick={() => removeAuthor(author)}>Delete</button>
+                        </>
+                      )}
                     </div>
                   </article>
                 ))}
