@@ -198,7 +198,7 @@ cd client && npm run build
 
 The API tests create uniquely named records and clean up only those test records. They do not run the seed command or clear the sample collections. The seed-specific unit tests use mocked models and do not connect to MongoDB.
 
-## 7. Assignment 10 historical testing evidence
+## Assignment 10 historical testing evidence
 
 The following are complete stdout captures from 16 real `curl.exe --include` requests against the Assignment 10 API on 2026-11-29. They are retained as historical evidence; Assignment 11's authenticated API needs separate evidence because protected routes now require bearer tokens.
 
@@ -597,7 +597,7 @@ docker compose exec -T mongo mongosh reading-list --quiet --eval 'printjson(db.b
 
 The book stores the author's ObjectId, rather than a copied author name. The compound index is unique and uses collation strength 2, so MongoDB compares title/author values without case differences.
 
-## 8. Assignment 10 reasoning questions (historical)
+## Assignment 10 reasoning questions (historical)
 
 Answer in your own words; each answer is 2–4 sentences. Where the prompt asks for an experiment, the observations below come from the running API or a disposable test record/project.
 
@@ -646,3 +646,79 @@ I read the official documentation for the following techniques and applied them 
 - The browser originally sent an author name while the Book schema needs an ObjectId reference. The book form now submits the selected author ID, while populated API responses supply the author name for display.
 - `findByIdAndUpdate` without validators accepted a future year in the scratch experiment, and partial updates can create invalid rating/read combinations if only changed fields are checked. PUT/PATCH now validate a hydrated document before saving.
 - Browsers cannot read a custom response header unless CORS exposes it. The server exposes `X-Total-Count`, and the shared client request helper uses it to calculate pagination.
+
+## 7. Assignment 11 test evidence
+
+The following checks were run on 2026-12-07 against a disposable MongoDB container bound to `127.0.0.1:27018`, using the separate `assignment11-preview` database. No project database or real account was used. The preview database was seeded only after explicit approval; the normal `npm run seed` command was not run.
+
+### Automated checks
+
+| Command/check | Result |
+| --- | --- |
+| `npm test` in `server` | 95 passed, 0 failed. The run used the disposable database; its seeded counts remained 3 users, 4 authors, and 8 books before and after. |
+| `npm run lint` in `client` | Passed with no lint errors. |
+| `npm run build` in `client` | Passed; Vite produced the production build. |
+| Login page in browser | `http://localhost:5173/login` loaded with HTTP 200; browser console showed no errors or warnings. |
+| Register page in browser | `http://localhost:5173/register` loaded with HTTP 200. |
+
+The test command printed `.env not found. Continuing without it.` because no `server/.env` was created. The required values were provided only to the temporary processes. This is an informational startup message; the API connected to the isolated database and the checks completed successfully.
+
+### Live HTTP checks
+
+These outcomes were captured with `curl.exe` against the API, with the seed demo accounts and additional temporary records in the disposable database. A login token was redacted from saved output.
+
+| # | Request | Observed result |
+| --- | --- | --- |
+| 1 | `POST /api/auth/register` with valid fields | `201`; safe user fields returned; no password hash returned. |
+| 2 | Registration including `role: "admin"` | `201`; account role remained `user`. |
+| 3 | Register duplicate email | `409 Conflict`. |
+| 4 | Register invalid email | `400 Bad Request`. |
+| 5 | Register password shorter than policy | `400 Bad Request`. |
+| 6 | `POST /api/auth/login` with valid credentials | `200`; token and safe user returned (token redacted in documentation). |
+| 7 | Login with incorrect password | `401`; generic `Invalid email or password`; `WWW-Authenticate: Bearer`. |
+| 8 | Login with unknown email | `401`; same generic body and authentication challenge as the incorrect-password case. |
+| 9 | `GET /api/me` with valid bearer token | `200`; current safe account returned. |
+| 10 | `GET /api/me` without a token | `401`; bearer authentication challenge returned. |
+| 11 | `GET /api/me` with a token whose role claim was tampered with | `401`; signature validation rejected it. |
+| 12 | `GET /api/me` with a correctly signed but expired token | `401`. |
+| 13 | Fetch another user's book by its ID | `404`; ownership is concealed. |
+| 14 | Create a book while submitting another user's `owner` ID | `201`; returned owner was set to the authenticated account, not the submitted ID. |
+| 15 | `GET /api/stats` for reader one after its extra book was created | `200`; `total: 5`, `read: 3`, `unread: 2`, `averageRating: 4.67`. |
+| 16 | `GET /api/stats` for reader two | `200`; `total: 4`, `read: 2`, `unread: 2`, `averageRating: 4.5`. |
+
+An `OPTIONS /api/me` preflight from `http://localhost:5173` returned `204` and included `Access-Control-Allow-Origin`, `Access-Control-Allow-Headers: Authorization`, and the allowed methods. A deliberately incorrect Express ordering with authentication before CORS was also exercised in an isolated middleware test: preflight returned `401` without `Access-Control-Allow-Origin`, confirming why CORS must be registered first. The automated suite includes two order checks.
+
+The temporary HTTP experiment added two synthetic accounts and one synthetic book, in addition to a failed-attempt pair of synthetic accounts. These evidence-only records were deleted afterward. The disposable database was then checked to retain the intended seeded baseline of 3 users, 4 authors, and 8 books.
+
+### Security and behavior experiments
+
+- **Password cost:** three local bcrypt hashes measured an average of 102.0 ms at cost 10 and 1,214.6 ms at cost 14. Cost 14 took about 11.9 times as long in this small sample; cost 12 is the configured balance. Timings vary by machine.
+- **Generic login error timing:** five paired requests against a mocked user lookup averaged 313.5 ms for an incorrect password and 300.2 ms for an unknown email. Both returned the same `401` body and bearer challenge. The 13.3 ms difference in a small, noisy local sample is inconclusive and does not establish timing equivalence against a production database.
+- **Database cleanup check:** the isolated database had 3 users, 4 authors, and 8 books both before and after the full automated suite. Tests cleaned up their own uniquely named records.
+- **MongoDB document inspection:** the seeded user record contained a `passwordHash` and no plaintext `password` field. The hash value was redacted from the captured inspection.
+
+## 8. Assignment 11 reasoning questions
+
+1. **CORS and middleware order.** If authentication runs before CORS, a browser's unauthenticated `OPTIONS` request can receive `401` without the CORS headers, so the browser refuses to send or expose the actual request. With CORS first, this API answers `204` and allows the `Authorization` header. See [MDN's preflight request explanation](https://developer.mozilla.org/en-US/docs/Glossary/Preflight_request).
+
+2. **bcrypt work factor.** In this local three-hash sample, cost 10 averaged 102.0 ms and cost 14 averaged 1,214.6 ms; increasing the cost by four roughly multiplies the work by 16 in theory, while this small run measured about 11.9 times. Higher cost makes password guessing more expensive but also slows legitimate login, so this project uses cost 12 as a middle ground. See the [bcrypt package documentation](https://github.com/kelektiv/node.bcrypt.js/).
+
+3. **JWT verification.** Changing the role claim without the signing secret caused `/api/me` to return `401`, because `jwt.verify` checks the signature and claims. `jwt.decode` only parses a token and does not prove it is authentic, so decoded claims must never authorize a request. See the [jsonwebtoken documentation](https://github.com/auth0/node-jsonwebtoken/blob/master/README.md).
+
+4. **401, 403, and 404.** `401` means authentication is missing or invalid; `403` means an authenticated user lacks permission, such as a regular user trying to edit an author; `404` means no accessible resource was found. The ownership experiment returned `404` for another user's book to avoid revealing that the book exists.
+
+5. **Login enumeration and timing.** Unknown email and incorrect password both returned the same generic `401` body and `WWW-Authenticate: Bearer` challenge. The local mocked timing sample was close but too small and noisy to prove timing resistance; database and network behavior can affect production timing. See the [RFC 9110 WWW-Authenticate definition](https://www.rfc-editor.org/rfc/rfc9110.html#name-www-authenticate).
+
+6. **Logout and token revocation.** Client logout removes the stored token and user session, so that browser stops sending the token. A copied token remains cryptographically valid until expiration unless the server maintains revocation state; immediate revocation would need a denylist/session mechanism or refresh-token rotation.
+
+7. **localStorage and cookies.** JavaScript can read a `localStorage` token, so an XSS bug can expose it. An `HttpOnly`, `Secure`, `SameSite` cookie is hidden from JavaScript and sent by the browser, but cookie authentication requires considering CSRF defenses. See [OWASP's HTML5 Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html).
+
+## Assignment 11 self-study notes
+
+- **bcrypt input limit:** bcrypt uses at most 72 UTF-8 bytes; the API checks `Buffer.byteLength(password, "utf8")`, so multibyte text is measured in bytes rather than JavaScript characters. See [node.bcrypt.js](https://github.com/kelektiv/node.bcrypt.js/).
+- **Unknown-account login:** the login path compares against a precomputed dummy bcrypt hash when the email is absent, avoiding an immediate fast path that would make account discovery easier. This reduces one signal but does not prove identical timing in every environment.
+- **Strong JWT secret:** Node's `crypto.randomBytes(32)` generates 256 random bits; storing its hexadecimal representation provides a suitably unguessable secret when kept private. See [Node.js crypto.randomBytes](https://nodejs.org/api/crypto.html#cryptorandombytessize-callback).
+- **JWT error handling:** `jwt.verify` validates the signature and expiration; the middleware maps expired, malformed/signature-invalid, and not-yet-valid token errors to the same generic `401` response. See [jsonwebtoken errors and verification](https://github.com/auth0/node-jsonwebtoken/blob/master/README.md).
+- **Authentication challenge:** failed authentication responses include `WWW-Authenticate: Bearer`, identifying the authentication scheme required by the protected resource. See [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#name-www-authenticate).
+- **Expired-token testing:** tests create an expired signed token using `expiresIn: "-1s"`, avoiding a wait while exercising the real verification path.
+- **Refresh tokens:** refresh tokens can issue short-lived access tokens without asking the user to enter credentials each time. They are not implemented here; a production design would need secure storage, rotation, reuse detection, and revocation.
