@@ -106,6 +106,8 @@ async function documentValidationErrors(document) {
   }
 }
 
+app.use("/api/books", requireAuth);
+
 app.get("/api/books", async (req, res, next) => {
   try {
     const allowed = ["genre", "read", "author", "tag", "q", "sort", "order", "limit", "page"];
@@ -120,7 +122,7 @@ app.get("/api/books", async (req, res, next) => {
     const pageNumber = Number(page), limitNumber = Number(limit);
     if (!Number.isInteger(pageNumber) || pageNumber < 1) return res.status(400).json({ error: "Page must be a positive integer" });
     if (!Number.isInteger(limitNumber) || limitNumber < 1 || limitNumber > 50) return res.status(400).json({ error: "Limit must be between 1 and 50" });
-    const filter = {};
+    const filter = { owner: req.user._id };
     if (genre) filter.genre = genre;
     if (read !== undefined) filter.read = read === "true";
     if (author) {
@@ -141,7 +143,7 @@ app.get("/api/books", async (req, res, next) => {
 
 app.get("/api/books/:id", validateId("book"), async (req, res, next) => {
   try {
-    const book = await Book.findById(req.params.id).populate("author", "name born");
+    const book = await Book.findOne({ _id: req.params.id, owner: req.user._id }).populate("author", "name born");
     if (!book) return res.status(404).json({ error: "Book not found" });
     res.json(book);
   } catch (error) { next(error); }
@@ -151,7 +153,7 @@ app.post("/api/books", async (req, res, next) => {
   try {
     const result = validatePayloadShape(req.body, bookFields);
     if (!result.valid) return validationError(res, result.errors);
-    const book = new Book(req.body);
+    const book = new Book({ ...req.body, owner: req.user._id });
     const errors = await documentValidationErrors(book);
     if (errors.length) return validationError(res, errors);
     if (!await Author.exists({ _id: book.author })) return res.status(404).json({ error: "Author not found" });
@@ -162,11 +164,11 @@ app.post("/api/books", async (req, res, next) => {
 
 app.put("/api/books/:id", validateId("book"), async (req, res, next) => {
   try {
-    const book = await Book.findById(req.params.id);
+    const book = await Book.findOne({ _id: req.params.id, owner: req.user._id });
     if (!book) return res.status(404).json({ error: "Book not found" });
     const result = validatePayloadShape(req.body, bookFields);
     if (!result.valid) return validationError(res, result.errors);
-    const replacement = new Book(req.body);
+    const replacement = new Book({ ...req.body, owner: req.user._id });
     const errors = await documentValidationErrors(replacement);
     if (errors.length) return validationError(res, errors);
     if (!await Author.exists({ _id: replacement.author })) return res.status(404).json({ error: "Author not found" });
@@ -188,14 +190,16 @@ app.patch("/api/books/:id", validateId("book"), async (req, res, next) => {
   try {
     const result = validatePayloadShape(req.body, bookFields, true);
     if (!result.valid) return validationError(res, result.errors);
-    const current = await Book.findById(req.params.id);
+    const current = await Book.findOne({ _id: req.params.id, owner: req.user._id });
     if (!current) return res.status(404).json({ error: "Book not found" });
     if (req.body.author !== undefined && !validId(req.body.author)) return invalidId(res, "author");
     if (req.body.author !== undefined && !await Author.exists({ _id: req.body.author })) return res.status(404).json({ error: "Author not found" });
-    const candidate = new Book({ ...current.toObject({ transform: false, virtuals: false }), ...req.body });
+    const changes = { ...req.body };
+    delete changes.owner;
+    const candidate = new Book({ ...current.toObject({ transform: false, virtuals: false }), ...changes, owner: req.user._id });
     const errors = await documentValidationErrors(candidate);
     if (errors.length) return validationError(res, errors);
-    Object.assign(current, req.body);
+    Object.assign(current, changes);
     await current.save();
     res.json(await current.populate("author", "name born"));
   } catch (error) { next(error); }
@@ -203,23 +207,24 @@ app.patch("/api/books/:id", validateId("book"), async (req, res, next) => {
 
 app.delete("/api/books/:id", validateId("book"), async (req, res, next) => {
   try {
-    const book = await Book.findByIdAndDelete(req.params.id);
+    const book = await Book.findOneAndDelete({ _id: req.params.id, owner: req.user._id });
     if (!book) return res.status(404).json({ error: "Book not found" });
     res.status(204).end();
   } catch (error) { next(error); }
 });
 
-app.get("/api/tags", async (req, res, next) => {
+app.get("/api/tags", requireAuth, async (req, res, next) => {
   try {
-    const tags = await Book.aggregate([{ $unwind: "$tags" }, { $group: { _id: "$tags", count: { $sum: 1 } } }, { $sort: { _id: 1 } }, { $project: { _id: 0, name: "$_id", count: 1 } }]);
+    const tags = await Book.aggregate([{ $match: { owner: req.user._id } }, { $unwind: "$tags" }, { $group: { _id: "$tags", count: { $sum: 1 } } }, { $sort: { _id: 1 } }, { $project: { _id: 0, name: "$_id", count: 1 } }]);
     res.json(tags);
   } catch (error) { next(error); }
 });
 
-app.get("/api/stats", async (req, res, next) => {
+app.get("/api/stats", requireAuth, async (req, res, next) => {
   try {
-    const [total, read, rated] = await Promise.all([Book.countDocuments(), Book.countDocuments({ read: true }), Book.aggregate([{ $match: { rating: { $type: "number" } } }, { $group: { _id: null, average: { $avg: "$rating" } } }])]);
-    const grouped = await Book.aggregate([{ $group: { _id: "$genre", count: { $sum: 1 } } }]);
+    const ownerFilter = { owner: req.user._id };
+    const [total, read, rated] = await Promise.all([Book.countDocuments(ownerFilter), Book.countDocuments({ ...ownerFilter, read: true }), Book.aggregate([{ $match: { ...ownerFilter, rating: { $type: "number" } } }, { $group: { _id: null, average: { $avg: "$rating" } } }])]);
+    const grouped = await Book.aggregate([{ $match: ownerFilter }, { $group: { _id: "$genre", count: { $sum: 1 } } }]);
     res.json({ total, read, unread: total - read, averageRating: rated[0]?.average == null ? null : Number(rated[0].average.toFixed(2)), byGenre: Object.fromEntries(grouped.map(item => [item._id, item.count])) });
   } catch (error) { next(error); }
 });
@@ -237,6 +242,14 @@ async function startServer() {
   await getDummyPasswordHash();
   await connectDB();
   await Promise.all([Author.init(), Book.init(), User.init()]);
+  const bookIndexes = await Book.collection.indexes();
+  const legacyUniqueIndex = bookIndexes.find(index => (
+    index.unique
+    && index.key.owner === undefined
+    && index.key.title === 1
+    && index.key.author === 1
+  ));
+  if (legacyUniqueIndex) await Book.collection.dropIndex(legacyUniqueIndex.name);
   app.listen(PORT, () => console.log(`Server is running on http://localhost:${PORT}`));
 }
 

@@ -13,6 +13,7 @@ try {
   const book = new Book({
     title: "The Hobbit",
     author: new mongoose.Types.ObjectId(),
+    owner: new mongoose.Types.ObjectId(),
     year: 1937,
     genre: "fantasy",
     read: false,
