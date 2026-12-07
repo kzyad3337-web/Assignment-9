@@ -1,113 +1,97 @@
-
 import mongoose from "mongoose";
+import { pathToFileURL } from "node:url";
 import { connectDB } from "./config/database.js";
+import { hashPassword, validatePassword } from "./config/password.js";
 import Author from "./models/Author.js";
 import Book from "./models/Book.js";
+import User from "./models/User.js";
 
-async function seed() {
+const seedUsers = [
+  { email: "reader.one@example.test", role: "user" },
+  { email: "reader.two@example.test", role: "user" }
+];
+
+const seedAuthors = [
+  { name: "F. Scott Fitzgerald", born: 1896 },
+  { name: "Stephen Hawking", born: 1942 },
+  { name: "J.R.R. Tolkien", born: 1892 },
+  { name: "Yuval Noah Harari", born: 1976 }
+];
+
+const seedBooks = [
+  { owner: "reader.one@example.test", title: "The Great Gatsby", author: "F. Scott Fitzgerald", year: 1925, genre: "fiction", read: true, rating: 5, tags: ["classic", "american"] },
+  { owner: "reader.one@example.test", title: "A Brief History of Time", author: "Stephen Hawking", year: 1988, genre: "science", read: true, rating: 5, tags: ["physics", "space"] },
+  { owner: "reader.one@example.test", title: "The Hobbit", author: "J.R.R. Tolkien", year: 1937, genre: "fantasy", read: false, rating: null, tags: ["adventure", "fantasy"] },
+  { owner: "reader.one@example.test", title: "Sapiens", author: "Yuval Noah Harari", year: 2011, genre: "non-fiction", read: true, rating: 4, tags: ["history", "humanity"] },
+  { owner: "reader.two@example.test", title: "Tender Is the Night", author: "F. Scott Fitzgerald", year: 1934, genre: "fiction", read: true, rating: 4, tags: ["classic"] },
+  { owner: "reader.two@example.test", title: "The Universe in a Nutshell", author: "Stephen Hawking", year: 2001, genre: "science", read: false, rating: null, tags: ["science"] },
+  { owner: "reader.two@example.test", title: "The Lord of the Rings", author: "J.R.R. Tolkien", year: 1954, genre: "fantasy", read: true, rating: 5, tags: ["fantasy", "adventure"] },
+  { owner: "reader.two@example.test", title: "Homo Deus", author: "Yuval Noah Harari", year: 2015, genre: "non-fiction", read: false, rating: null, tags: ["future", "technology"] }
+];
+
+export async function seed({
+  env = process.env,
+  connect = connectDB,
+  disconnect = () => mongoose.disconnect(),
+  hash = hashPassword,
+  UserModel = User,
+  AuthorModel = Author,
+  BookModel = Book
+} = {}) {
+  const seedPassword = env.SEED_PASSWORD;
+  const adminEmail = env.ADMIN_EMAIL;
+  const adminPassword = env.ADMIN_PASSWORD;
+  if (typeof seedPassword !== "string") throw new Error("SEED_PASSWORD must be set before running the seed.");
+  if (typeof adminEmail !== "string" || !adminEmail.trim()) throw new Error("ADMIN_EMAIL must be set before running the seed.");
+  if (typeof adminPassword !== "string") throw new Error("ADMIN_PASSWORD must be set before running the seed.");
+  validatePassword(seedPassword);
+  validatePassword(adminPassword);
+
+  await connect();
   try {
-    await connectDB();
-
-    await Book.deleteMany({});
-    await Author.deleteMany({});
-
-    const authors = await Author.insertMany([
-      { name: "F. Scott Fitzgerald", born: 1896 },
-      { name: "Stephen Hawking", born: 1942 },
-      { name: "J.R.R. Tolkien", born: 1892 },
-      { name: "Yuval Noah Harari", born: 1976 }
+    await Promise.all([
+      BookModel.deleteMany({}),
+      AuthorModel.deleteMany({}),
+      UserModel.deleteMany({})
     ]);
 
-    const authorMap = Object.fromEntries(
-      authors.map(author => [author.name, author._id])
-    );
+    const seedPasswordHash = await hash(seedPassword);
+    const adminPasswordHash = await hash(adminPassword);
+    const users = new Map();
+    for (const user of seedUsers) {
+      const savedUser = await UserModel.create({ ...user, passwordHash: seedPasswordHash });
+      users.set(user.email, savedUser._id);
+    }
+    await UserModel.create({
+      email: adminEmail.trim().toLowerCase(),
+      passwordHash: adminPasswordHash,
+      role: "admin"
+    });
 
-    const books = [
-      {
-        title: "The Great Gatsby",
-        author: authorMap["F. Scott Fitzgerald"],
-        year: 1925,
-        genre: "fiction",
-        read: true,
-        rating: 5,
-        tags: ["classic", "american"]
-      },
-      {
-        title: "Tender Is the Night",
-        author: authorMap["F. Scott Fitzgerald"],
-        year: 1934,
-        genre: "fiction",
-        read: true,
-        rating: 4,
-        tags: ["classic"]
-      },
-      {
-        title: "A Brief History of Time",
-        author: authorMap["Stephen Hawking"],
-        year: 1988,
-        genre: "science",
-        read: true,
-        rating: 5,
-        tags: ["physics", "space"]
-      },
-      {
-        title: "The Universe in a Nutshell",
-        author: authorMap["Stephen Hawking"],
-        year: 2001,
-        genre: "science",
-        read: false,
-        rating: null,
-        tags: ["science"]
-      },
-      {
-        title: "The Hobbit",
-        author: authorMap["J.R.R. Tolkien"],
-        year: 1937,
-        genre: "fantasy",
-        read: false,
-        rating: null,
-        tags: ["adventure", "fantasy"]
-      },
-      {
-        title: "The Lord of the Rings",
-        author: authorMap["J.R.R. Tolkien"],
-        year: 1954,
-        genre: "fantasy",
-        read: true,
-        rating: 5,
-        tags: ["fantasy", "adventure"]
-      },
-      {
-        title: "Sapiens",
-        author: authorMap["Yuval Noah Harari"],
-        year: 2011,
-        genre: "non-fiction",
-        read: true,
-        rating: 4,
-        tags: ["history", "humanity"]
-      },
-      {
-        title: "Homo Deus",
-        author: authorMap["Yuval Noah Harari"],
-        year: 2015,
-        genre: "non-fiction",
-        read: false,
-        rating: null,
-        tags: ["future", "technology"]
-      }
-    ];
+    const authors = new Map();
+    for (const author of seedAuthors) {
+      const savedAuthor = await AuthorModel.create(author);
+      authors.set(author.name, savedAuthor._id);
+    }
 
-    await Book.insertMany(books);
+    for (const book of seedBooks) {
+      await BookModel.create({
+        ...book,
+        owner: users.get(book.owner),
+        author: authors.get(book.author)
+      });
+    }
 
     console.log("Seed completed successfully");
-    console.log("Authors:", authors.length);
-    console.log("Books:", books.length);
-  } catch (error) {
-    console.error("Seed failed:", error.message);
-    process.exitCode = 1;
+    console.log("Users: 2, Admins: 1, Authors:", seedAuthors.length, "Books:", seedBooks.length);
   } finally {
-    await mongoose.disconnect();
+    await disconnect();
   }
 }
 
-await seed();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  seed().catch(error => {
+    console.error("Seed failed:", error.message);
+    process.exitCode = 1;
+  });
+}

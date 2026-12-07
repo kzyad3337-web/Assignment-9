@@ -8,7 +8,8 @@
     "start": "node --env-file-if-exists=.env server.js",
     "dev": "node --env-file-if-exists=.env --watch server.js",
     "test": "node --env-file-if-exists=.env --test",
-    "seed": "node --env-file-if-exists=.env seed.js"
+    "seed": "node --env-file-if-exists=.env seed.js",
+    "seed:admin": "node --env-file-if-exists=.env seed-admin.js"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",
